@@ -105,6 +105,33 @@ describe('MonthlyPlanView', () => {
         expect(await screen.findByText(/could not load plan/i)).toBeInTheDocument()
     })
 
+    // A drill-down from the Annual view (e.g. to see a month's reallocations)
+    it('opens on the year and month given in the URL', async () => {
+        vi.mocked(axios.get).mockResolvedValueOnce({ data: emptyPlan })
+
+        render(<MemoryRouter initialEntries={['/plan?year=2027&month=3']}><MonthlyPlanView /></MemoryRouter>)
+
+        expect(await screen.findByText(/no activity this month/i)).toBeInTheDocument()
+        expect(axios.get).toHaveBeenCalledWith(expect.stringMatching(/\/api\/v1\/plan\/2027\/3$/), expect.anything())
+        expect(axios.get).toHaveBeenCalledWith(
+            expect.stringMatching(/\/api\/v1\/reallocations$/),
+            expect.objectContaining({ params: { year: 2027, month: 3 } }),
+        )
+    })
+
+    it('ignores a month in the URL that is out of range', async () => {
+        vi.mocked(axios.get).mockResolvedValueOnce({ data: emptyPlan })
+        const now = new Date()
+
+        render(<MemoryRouter initialEntries={['/plan?year=2027&month=13']}><MonthlyPlanView /></MemoryRouter>)
+
+        expect(await screen.findByText(/no activity this month/i)).toBeInTheDocument()
+        expect(axios.get).toHaveBeenCalledWith(
+            expect.stringMatching(new RegExp(`/api/v1/plan/2027/${now.getMonth() + 1}$`)),
+            expect.anything(),
+        )
+    })
+
     it('shows an empty-state message when the month has no rows', async () => {
         vi.mocked(axios.get).mockResolvedValueOnce({ data: emptyPlan })
 

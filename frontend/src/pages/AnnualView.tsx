@@ -63,7 +63,7 @@ import {
     withActualsForPastMonths,
     type CategoryYear,
 } from '../lib/cashFlow'
-import { plannedSources } from '../lib/plannedSources'
+import { indexPlannedSources } from '../lib/plannedSources'
 import type { AnnualPlan } from '../lib/planTypes'
 
 // --- Display helpers ---
@@ -381,16 +381,20 @@ function AnnualView() {
     const isPast = (monthIdx: number) => showsActuals(year, monthIdx, today, trackingStart)
     // Planned figure linked to its source: Schedules, Budgets, or a breakdown
     // of both (PlannedAmount). monthIdx null = the row's year total.
+    // Indexed once per render, not rescanned for every cell
+    const sourcesOf = annualPlan ? indexPlannedSources(annualPlan) : null
     const fmtPlanned = (amount: string, categoryId: string, monthIdx: number | null): React.ReactNode => {
-        if (!annualPlan) return '—'
+        if (!sourcesOf) return '—'
         const name = catMap.get(categoryId)?.name ?? ''
         const title = monthIdx === null ? `${name} · ${year}` : `${name} · ${MONTH_ABBR[monthIdx]} ${year}`
         return (
             <PlannedAmount
                 amount={amount}
                 categoryId={categoryId}
-                sources={plannedSources(annualPlan, categoryId, monthIdx)}
+                sources={sourcesOf(categoryId, monthIdx)}
                 title={title}
+                year={year}
+                wholeYear={monthIdx === null}
             />
         )
     }

@@ -219,8 +219,12 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
   and which section a row sits in, so they can't disagree: a mixed parent heads both
   its Expenses and Income halves
 - Rows show a category if it has any shown OR planned amount, so an unspent budget in
-  a past month stays visible (as —). Row totals link to schedules only while no month
-  shows actuals
+  a past month stays visible (as —). Row totals link only while no month shows actuals
+- Planned figures link to their source (`PlannedAmount.tsx`, maths in `lib/plannedSources.ts`):
+  schedules → `/schedules?category_id=`, budget → `/budgets?year=`, reallocations →
+  `/plan?year=&month=` (the only page listing them); more than one → a breakdown popover.
+  Backend `PlanRow.budgeted` = the budget part of planned; reallocations = planned −
+  schedules − budgeted. Budgets and the Monthly plan read `?year=` / `?month=` (`lib/urlParams.ts`)
 - Months that are over show **actuals** in the rows (header marked "actual", cells link to
   that month's transactions); current/future months show planned. Same figures the
   closing balance counts (`withActualsForPastMonths()` / `showsActuals()`)

@@ -837,13 +837,13 @@ describe('AnnualView', () => {
             return (await screen.findByText('Groceries')).closest('tr')!.querySelectorAll('td')
         }
 
-        it('a budget-only amount links to Budgets, not to an empty Schedules page', async () => {
-            vi.mocked(axios.get).mockResolvedValueOnce({ data: everyMonth(groceries({ planned: '300.00' })) })
+        it('a budget-only amount links to Budgets for the year on screen', async () => {
+            vi.mocked(axios.get).mockResolvedValueOnce({ data: everyMonth(groceries({ planned: '300.00', budgeted: '300.00' })) })
 
             const cells = await groceryCells()
 
-            expect(cells[3].querySelector('a')).toHaveAttribute('href', '/budgets')
-            expect(cells[13].querySelector('a')).toHaveAttribute('href', '/budgets')
+            expect(cells[3].querySelector('a')).toHaveAttribute('href', '/budgets?year=2026')
+            expect(cells[13].querySelector('a')).toHaveAttribute('href', '/budgets?year=2026')
         })
 
         it("a schedule-only amount links to that category's schedules", async () => {
@@ -856,27 +856,41 @@ describe('AnnualView', () => {
             expect(cells[3].querySelector('a')).toHaveAttribute('href', '/schedules?category_id=cat-groc')
         })
 
+        it("a reallocation-only amount links to that month's plan, where reallocations are listed", async () => {
+            vi.mocked(axios.get).mockResolvedValueOnce({
+                data: makeAnnualPlan(2026, { 2: [groceries({ planned: '40.00', budgeted: '0.00' })] }),
+            })
+
+            const cells = await groceryCells()
+
+            expect(cells[3].querySelector('a')).toHaveAttribute('href', '/plan?year=2026&month=3')
+        })
+
         it('a mixed amount opens a breakdown of each source, with links', async () => {
             vi.mocked(axios.get).mockResolvedValueOnce({
-                data: everyMonth(groceries({ planned: '380.00', schedules: [sched('s1', 'Tesco delivery', '80.00')] })),
+                data: everyMonth(groceries({
+                    planned: '360.00', budgeted: '300.00',
+                    schedules: [sched('s1', 'Tesco delivery', '80.00')],
+                })),
             })
 
             const cells = await groceryCells()
             const button = cells[3].querySelector('button')!
-            expect(button).toHaveTextContent('380.00')
+            expect(button).toHaveTextContent('360.00')
             expect(button).toHaveAttribute('aria-expanded', 'false')
 
             await userEvent.click(button)
 
             const dialog = screen.getByRole('dialog', { name: /groceries.*mar/i })
-            expect(dialog).toHaveTextContent('Tesco delivery')
-            expect(dialog).toHaveTextContent('80.00')
-            expect(dialog).toHaveTextContent(/budget & reallocations/i)
-            expect(dialog).toHaveTextContent('300.00')
             expect(within(dialog).getByRole('link', { name: /tesco delivery/i }))
                 .toHaveAttribute('href', '/schedules?category_id=cat-groc')
-            expect(within(dialog).getByRole('link', { name: /budget & reallocations/i }))
-                .toHaveAttribute('href', '/budgets')
+            expect(within(dialog).getByRole('link', { name: /^budget$/i }))
+                .toHaveAttribute('href', '/budgets?year=2026')
+            expect(within(dialog).getByRole('link', { name: /reallocations/i }))
+                .toHaveAttribute('href', '/plan?year=2026&month=3')
+            expect(dialog).toHaveTextContent('80.00')
+            expect(dialog).toHaveTextContent('300.00')
+            expect(dialog).toHaveTextContent('-20.00')
         })
 
         it("the row total's breakdown covers the whole year", async () => {
@@ -890,6 +904,8 @@ describe('AnnualView', () => {
             const dialog = screen.getByRole('dialog', { name: /groceries.*2026/i })
             expect(dialog).toHaveTextContent('960.00')    // 12 × 80
             expect(dialog).toHaveTextContent('3,600.00')  // 12 × 300
+            expect(within(dialog).getByRole('link', { name: /^budget$/i }))
+                .toHaveAttribute('href', '/budgets?year=2026')
         })
 
         it('closes the breakdown with Escape', async () => {

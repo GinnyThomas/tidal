@@ -133,8 +133,10 @@ function SchedulesPage() {
         if (!filterCategoryId) return
         let cancelled = false
         const token = localStorage.getItem('access_token')
+        // include_hidden: a hidden category can still have budgets in the plan
         axios.get<{ id: string; name: string }[]>(`${getApiBaseUrl()}/api/v1/categories`, {
             headers: { Authorization: `Bearer ${token}` },
+            params: { include_hidden: true },
         }).then(res => {
             if (cancelled) return
             const match = res.data.find(c => c.id === filterCategoryId)

@@ -598,6 +598,18 @@ describe('SchedulesPage', () => {
         expect(screen.getByRole('button', { name: 'Hide Inactive' })).toBeInTheDocument()
     })
 
+    it('names a hidden category too (hidden categories can still be planned)', async () => {
+        mockByUrl([], [makeCategory({ id: 'cat-009', name: 'Old car', is_hidden: true })])
+
+        renderAt('/schedules?category_id=cat-009')
+
+        expect(await screen.findByText(/no schedules for old car/i)).toBeInTheDocument()
+        expect(axios.get).toHaveBeenCalledWith(
+            `${getApiBaseUrl()}/api/v1/categories`,
+            expect.objectContaining({ params: { include_hidden: true } }),
+        )
+    })
+
     it('falls back to a generic label when categories cannot be loaded', async () => {
         mockByUrl([], new Error('Network error'))
 

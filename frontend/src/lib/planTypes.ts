@@ -21,10 +21,11 @@ export type PlanRow = {
     pending: string
     group: string | null
     is_income: boolean
-    // The schedules behind `planned`. The rest of `planned` is budget +
-    // reallocations (see lib/plannedSources.ts). Optional: tests and older
-    // cached responses may leave it out.
+    // The schedules behind `planned`, and its budget part. What's left of
+    // `planned` is reallocations (see lib/plannedSources.ts). Optional: tests
+    // and older cached responses may leave them out.
     schedules?: PlanScheduleRow[]
+    budgeted?: string
 }
 
 export type MonthlyPlan = {

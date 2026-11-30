@@ -57,6 +57,7 @@ class PlanRow(BaseModel):
     remaining — planned minus actual (can be negative if overspent).
     pending   — sum of pending transaction amounts (expected but not settled).
     schedules — individual schedule breakdowns that make up the planned total.
+    budgeted  — the budget part of planned (so reallocations = planned − both).
 
     pending is shown separately because pending transactions intentionally do
     not count toward actual spend — they might never settle. Surfacing them
@@ -72,6 +73,9 @@ class PlanRow(BaseModel):
     remaining: Decimal
     pending: Decimal
     schedules: list[ScheduleRow] = Field(default_factory=list)
+    # The budget's share of planned (override or default; group-filtered like
+    # planned). planned − schedules − budgeted = reallocations.
+    budgeted: Decimal = Decimal("0")
     # Budget group for this category (e.g. "UK", "España").
     # None if the category has no budget or the budget has no group.
     # Used by the frontend to display group section headers.
@@ -79,7 +83,7 @@ class PlanRow(BaseModel):
     # True if the category represents income (salary, freelance, etc.)
     is_income: bool = False
 
-    @field_serializer("planned", "actual", "remaining", "pending")
+    @field_serializer("planned", "actual", "remaining", "pending", "budgeted")
     def serialize_amount(self, value: Decimal) -> str:
         """Return amount as a string with exactly 2 decimal places."""
         return str(value.quantize(Decimal("0.01")))

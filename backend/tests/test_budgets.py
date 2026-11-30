@@ -321,6 +321,71 @@ def test_plan_row_includes_budget_group(test_client) -> None:
     assert row["group"] == "UK"
 
 
+def test_plan_row_budgeted_is_the_budget_part_of_planned(test_client) -> None:
+    """
+    PlanRow.budgeted is the budget's share of planned (override or default),
+    without schedules or reallocations, so the Annual view can tell a client
+    where each part of a planned figure comes from.
+    """
+    token, account_id, category_id = _setup(test_client)
+    other_id = _second_category_id(test_client, token)
+
+    budget = _create_budget(test_client, token, category_id, default_amount="250.00")
+    test_client.post(
+        f"/api/v1/budgets/{budget['id']}/overrides",
+        json={"month": 1, "amount": "200.00"},
+        headers=_auth_headers(token),
+    )
+    test_client.post(
+        "/api/v1/schedules",
+        json={
+            "name": "Gym", "amount": "100.00", "frequency": "monthly",
+            "start_date": "2026-01-01", "account_id": account_id, "category_id": category_id,
+        },
+        headers=_auth_headers(token),
+    )
+    test_client.post(
+        "/api/v1/reallocations",
+        json={
+            "from_category_id": category_id, "to_category_id": other_id,
+            "amount": "30.00", "reason": "Birthday", "month": 1, "year": 2026,
+        },
+        headers=_auth_headers(token),
+    )
+
+    rows = test_client.get("/api/v1/plan/2026/1", headers=_auth_headers(token)).json()["rows"]
+    row = next(r for r in rows if r["category_id"] == category_id)
+    other = next(r for r in rows if r["category_id"] == other_id)
+
+    assert row["planned"] == "270.00"     # 200 override + 100 schedule − 30 moved away
+    assert row["budgeted"] == "200.00"
+    assert other["planned"] == "30.00"    # reallocation only
+    assert other["budgeted"] == "0.00"
+
+
+def test_plan_row_budgeted_follows_the_group_filter(test_client) -> None:
+    """A budget filtered out by ?group= is not counted in budgeted either."""
+    token, account_id, category_id = _setup(test_client)
+    _create_budget(test_client, token, category_id, default_amount="250.00", group="UK")
+    # A schedule keeps the row in the plan (schedules aren't group-filtered)
+    test_client.post(
+        "/api/v1/schedules",
+        json={
+            "name": "Gym", "amount": "100.00", "frequency": "monthly",
+            "start_date": "2026-01-01", "account_id": account_id, "category_id": category_id,
+        },
+        headers=_auth_headers(token),
+    )
+
+    rows = test_client.get(
+        "/api/v1/plan/2026/1", params={"group": "España"}, headers=_auth_headers(token),
+    ).json()["rows"]
+    row = next(r for r in rows if r["category_id"] == category_id)
+
+    assert row["planned"] == "100.00"
+    assert row["budgeted"] == "0.00"
+
+
 def test_plan_row_group_is_null_without_budget(test_client) -> None:
     """
     Categories that only have transactions (no budget) should have group=null
