@@ -86,6 +86,31 @@ describe('BudgetsPage', () => {
         expect(await screen.findByText(/could not load budgets/i)).toBeInTheDocument()
     })
 
+    // A drill-down from the Annual view says which year it was looking at
+    it('opens on the year given in the URL', async () => {
+        mockFetch([], [])
+
+        render(<MemoryRouter initialEntries={['/budgets?year=2027']}><BudgetsPage /></MemoryRouter>)
+
+        expect(await screen.findByText(/no budgets/i)).toBeInTheDocument()
+        expect(axios.get).toHaveBeenCalledWith(
+            expect.stringMatching(/\/api\/v1\/budgets$/),
+            expect.objectContaining({ params: { year: 2027 } }),
+        )
+    })
+
+    it('ignores a year in the URL that is not a sensible year', async () => {
+        mockFetch([], [])
+
+        render(<MemoryRouter initialEntries={['/budgets?year=0020']}><BudgetsPage /></MemoryRouter>)
+
+        expect(await screen.findByText(/no budgets/i)).toBeInTheDocument()
+        expect(axios.get).toHaveBeenCalledWith(
+            expect.stringMatching(/\/api\/v1\/budgets$/),
+            expect.objectContaining({ params: { year: new Date().getFullYear() } }),
+        )
+    })
+
     it('shows an empty state when there are no budgets', async () => {
         mockFetch([], [])
 

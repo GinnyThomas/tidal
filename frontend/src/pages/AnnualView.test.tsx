@@ -12,7 +12,7 @@
 // One axios.get call on mount: GET /api/v1/plan/{year}
 // Returns an AnnualPlan: { year, months: MonthlyPlan[12] }
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
@@ -813,6 +813,128 @@ describe('AnnualView', () => {
         const cells = (await screen.findByText('Rent')).closest('tr')!.querySelectorAll('td')
         expect(cells[13].textContent).toBe('1,160.00') // 2 × 80 + 10 × 100
         expect(cells[13].querySelector('a')).toBeNull()
+    })
+
+    // =========================================================================
+    // Planned amounts link to where they come from
+    // =========================================================================
+
+    describe('planned amount links', () => {
+        const sched = (id: string, name: string, planned: string) =>
+            ({ schedule_id: id, schedule_name: name, planned })
+
+        // Every month the same Groceries row
+        const everyMonth = (row: ReturnType<typeof makePlanRow>) =>
+            makeAnnualPlan(2026, Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i, [row]])))
+
+        const groceries = (overrides: object) => makePlanRow({
+            category_id: 'cat-groc', category_name: 'Groceries', ...overrides,
+        })
+
+        // Cells of the Groceries row: [0] name, [1..12] months, [13] total
+        async function groceryCells() {
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+            return (await screen.findByText('Groceries')).closest('tr')!.querySelectorAll('td')
+        }
+
+        it('a budget-only amount links to Budgets for the year on screen', async () => {
+            vi.mocked(axios.get).mockResolvedValueOnce({ data: everyMonth(groceries({ planned: '300.00', budgeted: '300.00' })) })
+
+            const cells = await groceryCells()
+
+            expect(cells[3].querySelector('a')).toHaveAttribute('href', '/budgets?year=2026')
+            expect(cells[13].querySelector('a')).toHaveAttribute('href', '/budgets?year=2026')
+        })
+
+        it("a schedule-only amount links to that category's schedules", async () => {
+            vi.mocked(axios.get).mockResolvedValueOnce({
+                data: everyMonth(groceries({ planned: '80.00', schedules: [sched('s1', 'Tesco delivery', '80.00')] })),
+            })
+
+            const cells = await groceryCells()
+
+            expect(cells[3].querySelector('a')).toHaveAttribute('href', '/schedules?category_id=cat-groc')
+        })
+
+        it("a reallocation-only amount links to that month's plan, where reallocations are listed", async () => {
+            vi.mocked(axios.get).mockResolvedValueOnce({
+                data: makeAnnualPlan(2026, { 2: [groceries({ planned: '40.00', budgeted: '0.00' })] }),
+            })
+
+            const cells = await groceryCells()
+
+            expect(cells[3].querySelector('a')).toHaveAttribute('href', '/plan?year=2026&month=3')
+        })
+
+        it('a mixed amount opens a breakdown of each source, with links', async () => {
+            vi.mocked(axios.get).mockResolvedValueOnce({
+                data: everyMonth(groceries({
+                    planned: '360.00', budgeted: '300.00',
+                    schedules: [sched('s1', 'Tesco delivery', '80.00')],
+                })),
+            })
+
+            const cells = await groceryCells()
+            const button = cells[3].querySelector('button')!
+            expect(button).toHaveTextContent('360.00')
+            expect(button).toHaveAttribute('aria-expanded', 'false')
+
+            await userEvent.click(button)
+
+            const dialog = screen.getByRole('dialog', { name: /groceries.*mar/i })
+            expect(within(dialog).getByRole('link', { name: /tesco delivery/i }))
+                .toHaveAttribute('href', '/schedules?category_id=cat-groc')
+            expect(within(dialog).getByRole('link', { name: /^budget$/i }))
+                .toHaveAttribute('href', '/budgets?year=2026')
+            expect(within(dialog).getByRole('link', { name: /reallocations/i }))
+                .toHaveAttribute('href', '/plan?year=2026&month=3')
+            expect(dialog).toHaveTextContent('80.00')
+            expect(dialog).toHaveTextContent('300.00')
+            expect(dialog).toHaveTextContent('-20.00')
+        })
+
+        it("the row total's breakdown covers the whole year", async () => {
+            vi.mocked(axios.get).mockResolvedValueOnce({
+                data: everyMonth(groceries({ planned: '380.00', schedules: [sched('s1', 'Tesco delivery', '80.00')] })),
+            })
+
+            const cells = await groceryCells()
+            await userEvent.click(cells[13].querySelector('button')!)
+
+            const dialog = screen.getByRole('dialog', { name: /groceries.*2026/i })
+            expect(dialog).toHaveTextContent('960.00')    // 12 × 80
+            expect(dialog).toHaveTextContent('3,600.00')  // 12 × 300
+            expect(within(dialog).getByRole('link', { name: /^budget$/i }))
+                .toHaveAttribute('href', '/budgets?year=2026')
+        })
+
+        it('closes the breakdown with Escape', async () => {
+            vi.mocked(axios.get).mockResolvedValueOnce({
+                data: everyMonth(groceries({ planned: '380.00', schedules: [sched('s1', 'Tesco delivery', '80.00')] })),
+            })
+
+            const cells = await groceryCells()
+            await userEvent.click(cells[3].querySelector('button')!)
+            expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+            await userEvent.keyboard('{Escape}')
+
+            expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+            expect(cells[3].querySelector('button')).toHaveFocus()
+        })
+
+        it('closes the breakdown on a click elsewhere', async () => {
+            vi.mocked(axios.get).mockResolvedValueOnce({
+                data: everyMonth(groceries({ planned: '380.00', schedules: [sched('s1', 'Tesco delivery', '80.00')] })),
+            })
+
+            const cells = await groceryCells()
+            await userEvent.click(cells[3].querySelector('button')!)
+
+            await userEvent.click(screen.getByText('Groceries'))
+
+            expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+        })
     })
 
     // =========================================================================

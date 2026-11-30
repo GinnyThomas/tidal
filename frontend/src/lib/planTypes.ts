@@ -4,6 +4,13 @@
 // libraries that work on its data (annualPlanCache, cashFlow), so those
 // libraries don't have to import from a page.
 
+// One schedule's share of a PlanRow's planned amount (before reallocations).
+export type PlanScheduleRow = {
+    schedule_id: string
+    schedule_name: string
+    planned: string
+}
+
 export type PlanRow = {
     category_id: string
     category_name: string
@@ -14,6 +21,11 @@ export type PlanRow = {
     pending: string
     group: string | null
     is_income: boolean
+    // The schedules behind `planned`, and its budget part. What's left of
+    // `planned` is reallocations (see lib/plannedSources.ts). Optional: tests
+    // and older cached responses may leave them out.
+    schedules?: PlanScheduleRow[]
+    budgeted?: string
 }
 
 export type MonthlyPlan = {

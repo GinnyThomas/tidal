@@ -20,7 +20,7 @@
 
 import axios from 'axios'
 import React, { useEffect, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import Layout from '../components/Layout'
 import AddScheduleForm from '../components/AddScheduleForm'
 import AddTransactionForm from '../components/AddTransactionForm'
@@ -85,7 +85,14 @@ function SchedulesPage() {
     const [editingSchedule, setEditingSchedule] = useState<Schedule | null>(null)
     // "Add now" opens AddTransactionForm pre-populated from a schedule
     const [addNowSchedule, setAddNowSchedule] = useState<Schedule | null>(null)
-    const [includeInactive, setIncludeInactive] = useState(false)
+    // A category drill-down (from the Annual / Monthly plan) starts with
+    // inactive schedules shown: the plan still counts them for the months they
+    // ran, so hiding them would hide part of the figure that was clicked.
+    const [includeInactive, setIncludeInactive] = useState(() => searchParams.has('category_id'))
+    // Name of the filtered category, for the chip and the empty state. Fetched
+    // only when filtering: schedules carry their own category_name, but a
+    // category with no schedules (e.g. budget-only) has none to borrow.
+    const [filterCategoryLookup, setFilterCategoryLookup] = useState<{ id: string; name: string | null } | null>(null)
     const editFormRef = useRef<HTMLDivElement>(null)
     const addNowFormRef = useRef<HTMLDivElement>(null)
     // Client-side search across name, payee, note, category_name
@@ -119,6 +126,26 @@ function SchedulesPage() {
         })
     // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [includeInactive, refreshKey])
+
+    // Look up the filtered category's name. Failure is fine: the page falls
+    // back to "this category" rather than showing a raw id.
+    useEffect(() => {
+        if (!filterCategoryId) return
+        let cancelled = false
+        const token = localStorage.getItem('access_token')
+        // include_hidden: a hidden category can still have budgets in the plan
+        axios.get<{ id: string; name: string }[]>(`${getApiBaseUrl()}/api/v1/categories`, {
+            headers: { Authorization: `Bearer ${token}` },
+            params: { include_hidden: true },
+        }).then(res => {
+            if (cancelled) return
+            const match = res.data.find(c => c.id === filterCategoryId)
+            setFilterCategoryLookup({ id: filterCategoryId, name: match?.name ?? null })
+        }).catch(() => {
+            if (!cancelled) setFilterCategoryLookup({ id: filterCategoryId, name: null })
+        })
+        return () => { cancelled = true }
+    }, [filterCategoryId])
 
     // Build lookup Map so each table row can resolve the account name in O(1).
     const accountById = new Map(accounts.map(a => [a.id, a.name]))
@@ -199,10 +226,12 @@ function SchedulesPage() {
     const displayedSchedules = filterCategoryId
         ? searchFiltered.filter(s => s.category_id === filterCategoryId)
         : searchFiltered
-    // Find category name for the filter badge
-    const filterCategoryName = filterCategoryId
-        ? displayedSchedules.find(s => s.category_id === filterCategoryId)?.category_name ?? filterCategoryId
-        : ''
+    // Category name for the filter badge: the categories lookup, else any
+    // schedule in that category (search may hide them), else a generic label.
+    const filterCategoryName = !filterCategoryId ? ''
+        : (filterCategoryLookup?.id === filterCategoryId ? filterCategoryLookup.name : null)
+            ?? schedules.find(s => s.category_id === filterCategoryId)?.category_name
+            ?? 'this category'
 
     const groupedSchedules: { group: string; items: Schedule[] }[] = []
     if (displayedSchedules.length > 0) {
@@ -417,8 +446,17 @@ function SchedulesPage() {
                     <div className="text-center py-20">
                         <p aria-hidden="true" className="text-5xl mb-4">🔁</p>
                         <p className="text-slate-400 text-lg">
-                            {scheduleSearch ? 'No matching schedules.' : 'No schedules yet. Add one to get started.'}
+                            {scheduleSearch ? 'No matching schedules.'
+                                : filterCategoryId ? `No schedules for ${filterCategoryName}.`
+                                : 'No schedules yet. Add one to get started.'}
                         </p>
+                        {/* A planned amount with no schedule behind it comes from a budget */}
+                        {filterCategoryId && !scheduleSearch && (
+                            <p className="text-slate-500 text-sm mt-2">
+                                Its planned amount may come from a budget — see{' '}
+                                <Link to="/budgets" className="text-sky-400 hover:underline">Budgets</Link>.
+                            </p>
+                        )}
                     </div>
                 ) : (
                     <div className="overflow-x-auto rounded-xl border border-ocean-700 bg-ocean-800">

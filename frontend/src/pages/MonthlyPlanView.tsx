@@ -21,13 +21,14 @@ import axios from 'axios'
 import { useEffect, useState } from 'react'
 import type { CSSProperties } from 'react'
 import React from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import Layout from '../components/Layout'
 import AddReallocationForm from '../components/AddReallocationForm'
 import { annualPlanCache } from '../lib/annualPlanCache'
 import { getApiBaseUrl } from '../lib/api'
 import { fmtCurrency } from '../lib/formatting'
 import { GROUP_ORDER } from '../lib/budgetGroups'
+import { intParam } from '../lib/urlParams'
 import { buildCsvContent, downloadCsv } from '../lib/csvExport'
 
 
@@ -105,8 +106,10 @@ function remainingStyle(remaining: string): CSSProperties {
 
 function MonthlyPlanView() {
     const now = new Date()
-    const [year, setYear] = useState(now.getFullYear())
-    const [month, setMonth] = useState(now.getMonth() + 1)
+    const [searchParams] = useSearchParams()
+    // ?year=&month= (from an Annual view drill-down) pick the starting month
+    const [year, setYear] = useState(() => intParam(searchParams, 'year', 2000, 2100) ?? now.getFullYear())
+    const [month, setMonth] = useState(() => intParam(searchParams, 'month', 1, 12) ?? now.getMonth() + 1)
 
     const [plan, setPlan] = useState<MonthlyPlan | null>(null)
     const [loading, setLoading] = useState(true)

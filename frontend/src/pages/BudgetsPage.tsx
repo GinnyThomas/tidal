@@ -17,12 +17,14 @@
 
 import axios from 'axios'
 import React, { useEffect, useRef, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import Layout from '../components/Layout'
 import AddBudgetForm from '../components/AddBudgetForm'
 import BudgetPatternModal from '../components/BudgetPatternModal'
 import { annualPlanCache } from '../lib/annualPlanCache'
 import { getApiBaseUrl } from '../lib/api'
 import { GROUP_ORDER } from '../lib/budgetGroups'
+import { intParam } from '../lib/urlParams'
 
 // --- TypeScript types ---
 
@@ -79,7 +81,9 @@ function describeCopyResult(result: CopyYearResult, fromYear: number): string {
 // =============================================================================
 
 function BudgetsPage() {
-    const [year, setYear] = useState(new Date().getFullYear())
+    const [searchParams] = useSearchParams()
+    // ?year= (from an Annual view drill-down) picks the starting year
+    const [year, setYear] = useState(() => intParam(searchParams, 'year', 2000, 2100) ?? new Date().getFullYear())
     const [filterGroup, setFilterGroup] = useState('')
     const [budgets, setBudgets] = useState<Budget[]>([])
     const [categories, setCategories] = useState<Category[]>([])

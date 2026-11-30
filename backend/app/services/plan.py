@@ -408,12 +408,18 @@ def get_monthly_plan(
     # Used to populate PlanRow.group so the frontend can display section headers.
     # If a category has a budget, use that budget's group; otherwise None.
     group_by_category: dict[uuid.UUID, str | None] = {}
+    # The budget part of planned on its own, so the frontend can say where a
+    # planned figure comes from (schedules / budget / reallocations)
+    budgeted_by_category: dict[uuid.UUID, Decimal] = {}
 
     for budget in budgets:
         budget_amount = overrides_by_budget.get(budget.id, budget.default_amount)
         cat_id = budget.category_id
         planned_by_category[cat_id] = (
             planned_by_category.get(cat_id, Decimal("0")) + budget_amount
+        )
+        budgeted_by_category[cat_id] = (
+            budgeted_by_category.get(cat_id, Decimal("0")) + budget_amount
         )
         # First budget's group wins (shouldn't have multiple per category+year)
         if cat_id not in group_by_category:
@@ -570,6 +576,7 @@ def get_monthly_plan(
                 remaining=remaining,
                 pending=pending,
                 schedules=schedules_by_category.get(cat_id, []),
+                budgeted=budgeted_by_category.get(cat_id, Decimal("0")),
                 # Group resolution: budget group → schedule group → category group
                 group=group_by_category.get(cat_id) or schedule_group_by_category.get(cat_id) or cat.group,
             )
