@@ -491,6 +491,107 @@ function AnnualView() {
     }
     const showAnnualGroupSections = !filterGroup && annualGroupSections.length > 1
 
+    // --- One group's category rows: expenses, subtotal, income, subtotal ---
+    // Expense rows first, then income rows.
+    // incomeCategoryIds() decides per row (own flag, or
+    // an income parent's) — the same rule the closing
+    // balance uses, so it adds exactly what's shown as
+    // income. A mixed parent (e.g. "Property" with
+    // Mortgage and Rent received) heads both halves: its
+    // own amounts appear in its own section, and it's an
+    // empty heading row in the other.
+    // Used by both the multi-group sections and the single-group (flat) view.
+    type SectionEntry = { parent: AnnualEntry; children: AnnualEntry[] }
+    const renderSplitRows = (sectionGroup: string, entries: SectionEntry[]) => {
+        const expenseEntries: SectionEntry[] = []
+        const incomeEntries: SectionEntry[] = []
+        const asHeading = ([id, d]: AnnualEntry): AnnualEntry =>
+            [id, { ...d, amounts: Array(12).fill('0.00') }]
+        for (const { parent, children } of entries) {
+            // An income parent's children all inherit income,
+            // so only a non-income parent can be mixed.
+            if (incomeIds.has(parent[0])) {
+                incomeEntries.push({ parent, children })
+                continue
+            }
+            const incomeChildren = children.filter(([id]) => incomeIds.has(id))
+            const expenseChildren = children.filter(([id]) => !incomeIds.has(id))
+            // Skip an expense half that would be an empty row (no
+            // own amounts, every child income)
+            if (expenseChildren.length > 0 || incomeChildren.length === 0 || hasAmounts(parent[0])) {
+                expenseEntries.push({ parent, children: expenseChildren })
+            }
+            if (incomeChildren.length > 0) {
+                incomeEntries.push({ parent: asHeading(parent), children: incomeChildren })
+            }
+        }
+
+        // Per-month subtotals for each sub-section
+        const expenseRows = expenseEntries.flatMap(({ parent, children }) => [parent, ...children])
+        const expenseMonthTotals = Array.from({ length: 12 }, (_, i) =>
+            expenseRows.reduce((s, [, d]) => s + parseFloat(d.amounts[i]), 0).toFixed(2)
+        )
+        const expenseTotal = sumAmounts(expenseMonthTotals)
+
+        const incomeRows = incomeEntries.flatMap(({ parent, children }) => [parent, ...children])
+        const incomeMonthTotals = Array.from({ length: 12 }, (_, i) =>
+            incomeRows.reduce((s, [, d]) => s + parseFloat(d.amounts[i]), 0).toFixed(2)
+        )
+        const incomeTotal = sumAmounts(incomeMonthTotals)
+
+        const renderEntry = ({ parent: [parentId, parentData], children }: { parent: AnnualEntry; children: AnnualEntry[] }) => {
+            const parentTotal = sumAmounts(parentData.amounts)
+            return (
+                <React.Fragment key={`${parentId}-${sectionGroup}`}>
+                    <tr className="border-b border-ocean-700 hover:bg-ocean-700/40 transition-colors">
+                        <td className="px-4 py-3 text-slate-100 font-medium sticky left-0 z-[5] bg-ocean-900">{parentData.name}</td>
+                        {parentData.amounts.map((a, i) => (
+                            <td key={i} className="px-3 py-3 text-right text-sky-400">{fmtCell(a, parentId, i)}</td>
+                        ))}
+                        <td className="px-4 py-3 text-right text-teal-400 font-medium">{fmtRowTotal(parentTotal, parentId)}</td>
+                    </tr>
+                    {children.map(([childId, childData]) => {
+                        const childTotal = sumAmounts(childData.amounts)
+                        return (
+                            <tr key={childId} className="border-b border-ocean-700/50 bg-ocean-800/50 hover:bg-ocean-700/30 transition-colors">
+                                <td className="py-2.5 pl-8 pr-4 text-slate-300 text-sm border-l-2 border-teal-500 ml-4 sticky left-0 z-[5] bg-ocean-800">{childData.name}</td>
+                                {childData.amounts.map((a, i) => (
+                                    <td key={i} className="px-3 py-2.5 text-right text-sky-400/80 text-sm">{fmtCell(a, childId, i)}</td>
+                                ))}
+                                <td className="px-4 py-2.5 text-right text-teal-400/80 text-sm">{fmtRowTotal(childTotal, childId)}</td>
+                            </tr>
+                        )
+                    })}
+                </React.Fragment>
+            )
+        }
+
+        return (
+            <>
+                {expenseEntries.map(renderEntry)}
+                {expenseEntries.length > 0 && (
+                    <tr className="bg-ocean-700/40 border-b border-ocean-600">
+                        <td className="px-4 py-2.5 text-slate-300 font-semibold text-sm sticky left-0 z-[5] bg-ocean-700">── {sectionGroup} Expenses Total ──</td>
+                        {expenseMonthTotals.map((t, i) => (
+                            <td key={i} className="px-3 py-2.5 text-right text-sky-400 font-semibold text-sm">{fmt(t)}</td>
+                        ))}
+                        <td className="px-4 py-2.5 text-right text-teal-400 font-semibold text-sm">{fmt(expenseTotal)}</td>
+                    </tr>
+                )}
+                {incomeEntries.map(renderEntry)}
+                {incomeEntries.length > 0 && (
+                    <tr className="bg-ocean-700/40 border-b border-ocean-600">
+                        <td className="px-4 py-2.5 text-slate-300 font-semibold text-sm sticky left-0 z-[5] bg-ocean-700">── {sectionGroup} Income Total ──</td>
+                        {incomeMonthTotals.map((t, i) => (
+                            <td key={i} className="px-3 py-2.5 text-right text-sky-400 font-semibold text-sm">{fmt(t)}</td>
+                        ))}
+                        <td className="px-4 py-2.5 text-right text-teal-400 font-semibold text-sm">{fmt(incomeTotal)}</td>
+                    </tr>
+                )}
+            </>
+        )
+    }
+
     // --- Footer: net (income − expenses) per month, one row per currency ---
     // A group's currency is its opening balance's, else the default (España €,
     // else £). Filtered to one group, count only that group — like the closing
@@ -682,104 +783,7 @@ function AnnualView() {
                                                         <td className="px-4 py-2"></td>
                                                     </tr>
                                                 )}
-                                                {/* Expense rows first, then income rows.
-                                                    incomeCategoryIds() decides per row (own flag, or
-                                                    an income parent's) — the same rule the closing
-                                                    balance uses, so it adds exactly what's shown as
-                                                    income. A mixed parent (e.g. "Property" with
-                                                    Mortgage and Rent received) heads both halves: its
-                                                    own amounts appear in its own section, and it's an
-                                                    empty heading row in the other. */}
-                                                {(() => {
-                                                    type Entry = { parent: AnnualEntry; children: AnnualEntry[] }
-                                                    const expenseEntries: Entry[] = []
-                                                    const incomeEntries: Entry[] = []
-                                                    const asHeading = ([id, d]: AnnualEntry): AnnualEntry =>
-                                                        [id, { ...d, amounts: Array(12).fill('0.00') }]
-                                                    for (const { parent, children } of entries) {
-                                                        // An income parent's children all inherit income,
-                                                        // so only a non-income parent can be mixed.
-                                                        if (incomeIds.has(parent[0])) {
-                                                            incomeEntries.push({ parent, children })
-                                                            continue
-                                                        }
-                                                        const incomeChildren = children.filter(([id]) => incomeIds.has(id))
-                                                        const expenseChildren = children.filter(([id]) => !incomeIds.has(id))
-                                                        // Skip an expense half that would be an empty row (no
-                                                        // own amounts, every child income)
-                                                        if (expenseChildren.length > 0 || incomeChildren.length === 0 || hasAmounts(parent[0])) {
-                                                            expenseEntries.push({ parent, children: expenseChildren })
-                                                        }
-                                                        if (incomeChildren.length > 0) {
-                                                            incomeEntries.push({ parent: asHeading(parent), children: incomeChildren })
-                                                        }
-                                                    }
-
-                                                    // Per-month subtotals for each sub-section
-                                                    const expenseRows = expenseEntries.flatMap(({ parent, children }) => [parent, ...children])
-                                                    const expenseMonthTotals = Array.from({ length: 12 }, (_, i) =>
-                                                        expenseRows.reduce((s, [, d]) => s + parseFloat(d.amounts[i]), 0).toFixed(2)
-                                                    )
-                                                    const expenseTotal = sumAmounts(expenseMonthTotals)
-
-                                                    const incomeRows = incomeEntries.flatMap(({ parent, children }) => [parent, ...children])
-                                                    const incomeMonthTotals = Array.from({ length: 12 }, (_, i) =>
-                                                        incomeRows.reduce((s, [, d]) => s + parseFloat(d.amounts[i]), 0).toFixed(2)
-                                                    )
-                                                    const incomeTotal = sumAmounts(incomeMonthTotals)
-
-                                                    const renderEntry = ({ parent: [parentId, parentData], children }: { parent: AnnualEntry; children: AnnualEntry[] }) => {
-                                                        const parentTotal = sumAmounts(parentData.amounts)
-                                                        return (
-                                                            <React.Fragment key={`${parentId}-${sectionGroup}`}>
-                                                                <tr className="border-b border-ocean-700 hover:bg-ocean-700/40 transition-colors">
-                                                                    <td className="px-4 py-3 text-slate-100 font-medium sticky left-0 z-[5] bg-ocean-900">{parentData.name}</td>
-                                                                    {parentData.amounts.map((a, i) => (
-                                                                        <td key={i} className="px-3 py-3 text-right text-sky-400">{fmtCell(a, parentId, i)}</td>
-                                                                    ))}
-                                                                    <td className="px-4 py-3 text-right text-teal-400 font-medium">{fmtRowTotal(parentTotal, parentId)}</td>
-                                                                </tr>
-                                                                {children.map(([childId, childData]) => {
-                                                                    const childTotal = sumAmounts(childData.amounts)
-                                                                    return (
-                                                                        <tr key={childId} className="border-b border-ocean-700/50 bg-ocean-800/50 hover:bg-ocean-700/30 transition-colors">
-                                                                            <td className="py-2.5 pl-8 pr-4 text-slate-300 text-sm border-l-2 border-teal-500 ml-4 sticky left-0 z-[5] bg-ocean-800">{childData.name}</td>
-                                                                            {childData.amounts.map((a, i) => (
-                                                                                <td key={i} className="px-3 py-2.5 text-right text-sky-400/80 text-sm">{fmtCell(a, childId, i)}</td>
-                                                                            ))}
-                                                                            <td className="px-4 py-2.5 text-right text-teal-400/80 text-sm">{fmtRowTotal(childTotal, childId)}</td>
-                                                                        </tr>
-                                                                    )
-                                                                })}
-                                                            </React.Fragment>
-                                                        )
-                                                    }
-
-                                                    return (
-                                                        <>
-                                                            {expenseEntries.map(renderEntry)}
-                                                            {expenseEntries.length > 0 && (
-                                                                <tr className="bg-ocean-700/40 border-b border-ocean-600">
-                                                                    <td className="px-4 py-2.5 text-slate-300 font-semibold text-sm sticky left-0 z-[5] bg-ocean-700">── {sectionGroup} Expenses Total ──</td>
-                                                                    {expenseMonthTotals.map((t, i) => (
-                                                                        <td key={i} className="px-3 py-2.5 text-right text-sky-400 font-semibold text-sm">{fmt(t)}</td>
-                                                                    ))}
-                                                                    <td className="px-4 py-2.5 text-right text-teal-400 font-semibold text-sm">{fmt(expenseTotal)}</td>
-                                                                </tr>
-                                                            )}
-                                                            {incomeEntries.map(renderEntry)}
-                                                            {incomeEntries.length > 0 && (
-                                                                <tr className="bg-ocean-700/40 border-b border-ocean-600">
-                                                                    <td className="px-4 py-2.5 text-slate-300 font-semibold text-sm sticky left-0 z-[5] bg-ocean-700">── {sectionGroup} Income Total ──</td>
-                                                                    {incomeMonthTotals.map((t, i) => (
-                                                                        <td key={i} className="px-3 py-2.5 text-right text-sky-400 font-semibold text-sm">{fmt(t)}</td>
-                                                                    ))}
-                                                                    <td className="px-4 py-2.5 text-right text-teal-400 font-semibold text-sm">{fmt(incomeTotal)}</td>
-                                                                </tr>
-                                                            )}
-                                                        </>
-                                                    )
-                                                })()}
+                                                {renderSplitRows(sectionGroup, entries)}
 
                                                 {/* Cash flow: Closing Balance row */}
                                                 {showCashFlow && (
@@ -800,8 +804,11 @@ function AnnualView() {
                                     })
                                 ) : (
                                     (() => {
-                                        // Compute cash flow for the flat view (single group or filtered)
-                                        const flatGroup = filterGroup || 'General'
+                                        // Compute cash flow for the flat view (single group or filtered).
+                                        // The group whose opening balance it starts from, also the
+                                        // name on the subtotal rows: the filtered group, else the one
+                                        // group that has rows (e.g. a year only UK has planned yet)
+                                        const flatGroup = filterGroup || annualGroupSections[0]?.group || 'General'
                                         // /plan?group= only filters budgets — schedules and
                                         // transactions from every group still arrive — so a
                                         // filtered view counts only its own group's rows.
@@ -810,6 +817,11 @@ function AnnualView() {
                                         const flatClosing = annualPlan
                                             ? computeClosingBalances(annualPlan, flatGroup, flatRowsGroup, today, catMap)
                                             : Array<number>(12).fill(0)
+                                        // Carrying last year's closing forward counts only this
+                                        // group's money: last year may have had other groups
+                                        // that this year (so far) hasn't, and their spending
+                                        // isn't this group's. No rows at all: count everything.
+                                        const flatCarryRowsGroup = filterGroup || annualGroupSections[0]?.group || null
 
                                         return (
                                             <>
@@ -818,39 +830,16 @@ function AnnualView() {
                                                     <tr className="bg-ocean-900/40 border-b border-ocean-700/30">
                                                         <td className="px-4 py-2 text-slate-400 text-sm italic sticky left-0 z-[5] bg-ocean-900">Opening Balance</td>
                                                         <td colSpan={12} className="px-3 py-2 text-right text-sm">
-                                                            {renderOBCell(flatGroup, flatRowsGroup)}
+                                                            {renderOBCell(flatGroup, flatCarryRowsGroup)}
                                                         </td>
                                                         <td className="px-4 py-2"></td>
                                                     </tr>
                                                 )}
 
-                                                {parentCats.map(([parentId, parentData]) => {
-                                                    const children = childrenOf(parentId)
-                                                    const parentTotal = sumAmounts(parentData.amounts)
-                                                    return (
-                                                        <React.Fragment key={parentId}>
-                                                            <tr className="border-b border-ocean-700 hover:bg-ocean-700/40 transition-colors">
-                                                                <td className="px-4 py-3 text-slate-100 font-medium sticky left-0 z-[5] bg-ocean-900">{parentData.name}</td>
-                                                                {parentData.amounts.map((a, i) => (
-                                                                    <td key={i} className="px-3 py-3 text-right text-sky-400">{fmtCell(a, parentId, i)}</td>
-                                                                ))}
-                                                                <td className="px-4 py-3 text-right text-teal-400 font-medium">{fmtRowTotal(parentTotal, parentId)}</td>
-                                                            </tr>
-                                                            {children.map(([childId, childData]) => {
-                                                                const childTotal = sumAmounts(childData.amounts)
-                                                                return (
-                                                                    <tr key={childId} className="border-b border-ocean-700/50 bg-ocean-800/50 hover:bg-ocean-700/30 transition-colors">
-                                                                        <td className="py-2.5 pl-8 pr-4 text-slate-300 text-sm border-l-2 border-teal-500 ml-4 sticky left-0 z-[5] bg-ocean-800">{childData.name}</td>
-                                                                        {childData.amounts.map((a, i) => (
-                                                                            <td key={i} className="px-3 py-2.5 text-right text-sky-400/80 text-sm">{fmtCell(a, childId, i)}</td>
-                                                                        ))}
-                                                                        <td className="px-4 py-2.5 text-right text-teal-400/80 text-sm">{fmtRowTotal(childTotal, childId)}</td>
-                                                                    </tr>
-                                                                )
-                                                            })}
-                                                        </React.Fragment>
-                                                    )
-                                                })}
+                                                {renderSplitRows(
+                                                    flatGroup,
+                                                    parentCats.map((parent) => ({ parent, children: childrenOf(parent[0]) })),
+                                                )}
 
                                                 {/* Cash flow: Closing Balance */}
                                                 {showCashFlow && (

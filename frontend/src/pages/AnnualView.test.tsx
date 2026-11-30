@@ -295,7 +295,7 @@ describe('AnnualView', () => {
         expect(esCells[1].textContent).toBe('200.00')
     })
 
-    it('does not show group sections when only one group exists', async () => {
+    it('does not show a group header when only one group exists', async () => {
         vi.mocked(axios.get).mockResolvedValueOnce({
             data: makeAnnualPlan(2026, {
                 0: [makePlanRow({ group: 'UK' })],
@@ -307,7 +307,55 @@ describe('AnnualView', () => {
         await screen.findByText('Bills')
 
         expect(screen.queryByText(/── UK ──/i)).not.toBeInTheDocument()
-        expect(screen.queryByText(/── UK Expenses Total/)).not.toBeInTheDocument()
+    })
+
+    it('splits expenses and income with subtotals when only one group exists', async () => {
+        // e.g. a future year where only UK has schedules/budgets yet
+        vi.mocked(axios.get).mockResolvedValueOnce({
+            data: makeAnnualPlan(2027, {
+                0: [
+                    makePlanRow({ category_id: 'cat-rent', category_name: 'Rent', planned: '1000.00', group: 'UK' }),
+                    makePlanRow({ category_id: 'cat-salary', category_name: 'Salary', planned: '3000.00', group: 'UK', is_income: true }),
+                ],
+            }),
+        })
+
+        render(<MemoryRouter><AnnualView /></MemoryRouter>)
+        await screen.findByText('Rent')
+
+        const cellsOf = (label: string) => screen.getByText(label).closest('tr')!.querySelectorAll('td')
+        expect(cellsOf('── UK Expenses Total ──')[1].textContent).toBe('1,000.00')
+        expect(cellsOf('── UK Income Total ──')[1].textContent).toBe('3,000.00')
+        // Expenses come before income
+        const rows = [...document.querySelectorAll('tbody tr')].map((tr) => tr.textContent ?? '')
+        const idx = (s: string) => rows.findIndex((t) => t.includes(s))
+        expect(idx('Rent')).toBeLessThan(idx('UK Expenses Total'))
+        expect(idx('UK Expenses Total')).toBeLessThan(idx('Salary'))
+        expect(idx('Salary')).toBeLessThan(idx('UK Income Total'))
+    })
+
+    it("uses the one group's opening balance when only one group has rows", async () => {
+        // 2027 with only UK planned: cash flow starts from UK's opening balance, not General's
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2026-12-15'))
+        try {
+            vi.mocked(axios.get).mockResolvedValueOnce({
+                data: makeAnnualPlan(2027, {
+                    0: [makePlanRow({ category_id: 'cat-uk', category_name: 'Groceries UK', planned: '300.00', group: 'UK' })],
+                }, [
+                    { id: 'ob-uk', user_id: 'u-1', group: 'UK', year: 2027, opening_balance: '5000.00', currency: 'GBP', created_at: '', updated_at: '' },
+                    { id: 'ob-gen', user_id: 'u-1', group: 'General', year: 2027, opening_balance: '100.00', currency: 'GBP', created_at: '', updated_at: '' },
+                ]),
+            })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+            await screen.findByText('Groceries UK')
+
+            const closingJan = screen.getByText('Closing Balance').closest('tr')!.querySelectorAll('td')[1]
+            expect(closingJan.textContent).toBe('4,700.00')
+        } finally {
+            vi.useRealTimers()
+        }
     })
 
     // =========================================================================
@@ -1052,6 +1100,42 @@ describe('AnnualView', () => {
             expect(axios.post).toHaveBeenCalledWith(
                 `${getApiBaseUrl()}/api/v1/opening-balances`,
                 { group: 'España', year: 2027, opening_balance: '-600.00', currency: 'EUR' },
+                expect.anything(),
+            )
+        })
+
+        it("when only one group has rows, carries forward only that group's money", async () => {
+            // 2027 has only UK planned so far, so the table is one flat UK section —
+            // but 2026 also had España spending, which must not land in UK's opening
+            vi.useFakeTimers({ toFake: ['Date'] })
+            vi.setSystemTime(new Date('2027-01-10'))
+            const ukRent = () => makePlanRow({ category_id: 'uk', category_name: 'Rent', planned: '100.00', actual: '100.00', group: 'UK' })
+            const prevRows: Record<number, ReturnType<typeof makePlanRow>[]> = {}
+            for (let i = 0; i < 12; i++) {
+                prevRows[i] = [
+                    ukRent(),
+                    makePlanRow({ category_id: 'es', category_name: 'Mercado', planned: '50.00', actual: '50.00', group: 'España' }),
+                ]
+            }
+            vi.mocked(axios.get).mockImplementation((url: string) =>
+                Promise.resolve({
+                    data: url.endsWith('/2026')
+                        ? makeAnnualPlan(2026, prevRows, [
+                            { id: 'ob-uk-26', group: 'UK', year: 2026, opening_balance: '5000.00', currency: 'GBP' },
+                        ])
+                        : makeAnnualPlan(2027, { 0: [ukRent()] }),
+                }),
+            )
+            vi.mocked(axios.post).mockResolvedValue({ data: {} })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+
+            await userEvent.click(await screen.findByRole('button', { name: 'Use 2026 closing' }))
+
+            // 5,000 − 12 × 100 rent; España's 600 stays out
+            expect(axios.post).toHaveBeenCalledWith(
+                `${getApiBaseUrl()}/api/v1/opening-balances`,
+                { group: 'UK', year: 2027, opening_balance: '3800.00', currency: 'GBP' },
                 expect.anything(),
             )
         })
