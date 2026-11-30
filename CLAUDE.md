@@ -114,7 +114,9 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 - Closing balance maths lives in `lib/cashFlow.ts` → `aggregateByCategory()` +
   `computeClosingBalances()`; plan response types in `lib/planTypes.ts`
 - `/plan?group=` filters **budgets only** (schedules/transactions from all groups
-  still arrive), so a filtered Annual view's cash flow filters rows client-side
+  still arrive), so a filtered Annual view filters rows client-side: the table, the
+  cash flow and the net footer all count that group only (a parent from another group
+  stays as a header for its in-group children, with its own amounts blanked)
 
 **Password Reset:**
 - Login → "Forgot password?" → `/forgot-password` → email link → `/reset-password?token=…`

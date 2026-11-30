@@ -410,14 +410,24 @@ function AnnualView() {
     // and its children would render as orphan top-level rows instead of
     // nesting under the parent header. The backend sends synthetic parent
     // entries for exactly this purpose (plan.py Step 7b).
+    //
+    // Filtered to one group, only that group's rows count: /plan?group= still
+    // sends every group's schedules and transactions, and the closing balance
+    // and net footer count this group only, so the rows must match them.
+    const inFilterGroup = (id: string) =>
+        !filterGroup || (catMap.get(id)!.group ?? 'General') === filterGroup
     const hasAmounts = (id: string) =>
+        inFilterGroup(id) &&
         [catMap.get(id)!, plannedMap.get(id)!].some((d) => d.amounts.some((a) => parseFloat(a) !== 0))
     const activeCats = [...catMap.entries()].filter(([id]) => {
         const hasActiveChildren = [...catMap.entries()].some(
             ([childId, cd]) => cd.parentId === id && hasAmounts(childId)
         )
         return hasAmounts(id) || hasActiveChildren
-    })
+    }).map(([id, d]): [string, CatData] =>
+        // A parent from another group kept only to head this group's children:
+        // show it as a header without its own (uncounted) amounts
+        inFilterGroup(id) ? [id, d] : [id, { ...d, amounts: Array<string>(12).fill('0.00') }])
 
     // --- Build display order: parents first, children indented below them ---
     // Same "promote orphaned children" pattern used in MonthlyPlanView:

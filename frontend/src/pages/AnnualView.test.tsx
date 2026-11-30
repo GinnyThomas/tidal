@@ -1102,6 +1102,48 @@ describe('AnnualView', () => {
         }
     })
 
+    it("filtered to one group, shows only that group's rows, so the net footer adds up", async () => {
+        // Server returns schedule rows from every group even when filtered
+        const rows = [
+            makePlanRow({ category_id: 'uk', category_name: 'Rent', planned: '100.00', group: 'UK' }),
+            makePlanRow({ category_id: 'es', category_name: 'Mercado', planned: '50.00', group: 'España' }),
+        ]
+        vi.mocked(axios.get).mockResolvedValue({ data: makeAnnualPlan(2027, { 0: rows }) })
+
+        render(<MemoryRouter><AnnualView /></MemoryRouter>)
+
+        await screen.findByText('Mercado')
+        await userEvent.selectOptions(screen.getByLabelText('Budget group'), 'España')
+
+        await waitFor(() => expect(screen.queryByText('Rent')).not.toBeInTheDocument())
+        expect(screen.getByText('Mercado')).toBeInTheDocument()
+        const netCells = screen.getByText('Net (EUR)', { selector: 'td' }).closest('tr')!.querySelectorAll('td')
+        expect(netCells[1].textContent).toBe('-50.00')
+        expect(screen.queryByText('Net (GBP)', { selector: 'td' })).not.toBeInTheDocument()
+    })
+
+    it('filtered, keeps a parent from another group as the header of its in-group children', async () => {
+        const rows = [
+            makePlanRow({ category_id: 'home', category_name: 'Home', planned: '30.00', group: null }),
+            makePlanRow({ category_id: 'es-rent', category_name: 'Alquiler', parent_category_id: 'home', planned: '50.00', group: 'España' }),
+            makePlanRow({ category_id: 'uk-rent', category_name: 'UK Rent', parent_category_id: 'home', planned: '100.00', group: 'UK' }),
+        ]
+        vi.mocked(axios.get).mockResolvedValue({ data: makeAnnualPlan(2027, { 0: rows }) })
+
+        render(<MemoryRouter><AnnualView /></MemoryRouter>)
+
+        await screen.findByText('Alquiler')
+        await userEvent.selectOptions(screen.getByLabelText('Budget group'), 'España')
+
+        await waitFor(() => expect(screen.queryByText('UK Rent')).not.toBeInTheDocument())
+        // Home's own 30.00 is General money: not counted, so not shown either
+        const homeCells = screen.getByText('Home').closest('tr')!.querySelectorAll('td')
+        expect(homeCells[1].textContent).toBe('—')
+        expect(screen.getByText('Alquiler')).toBeInTheDocument()
+        const netCells = screen.getByText('Net (EUR)', { selector: 'td' }).closest('tr')!.querySelectorAll('td')
+        expect(netCells[1].textContent).toBe('-50.00')
+    })
+
     it('does not get stuck loading when the reload after an inline opening balance save fails', async () => {
         vi.useFakeTimers({ toFake: ['Date'] })
         vi.setSystemTime(new Date('2027-01-10'))
