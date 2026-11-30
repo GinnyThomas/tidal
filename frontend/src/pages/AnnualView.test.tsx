@@ -334,6 +334,30 @@ describe('AnnualView', () => {
         expect(idx('Salary')).toBeLessThan(idx('UK Income Total'))
     })
 
+    it("uses the one group's opening balance when only one group has rows", async () => {
+        // 2027 with only UK planned: cash flow starts from UK's opening balance, not General's
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2026-12-15'))
+        try {
+            vi.mocked(axios.get).mockResolvedValueOnce({
+                data: makeAnnualPlan(2027, {
+                    0: [makePlanRow({ category_id: 'cat-uk', category_name: 'Groceries UK', planned: '300.00', group: 'UK' })],
+                }, [
+                    { id: 'ob-uk', user_id: 'u-1', group: 'UK', year: 2027, opening_balance: '5000.00', currency: 'GBP', created_at: '', updated_at: '' },
+                    { id: 'ob-gen', user_id: 'u-1', group: 'General', year: 2027, opening_balance: '100.00', currency: 'GBP', created_at: '', updated_at: '' },
+                ]),
+            })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+            await screen.findByText('Groceries UK')
+
+            const closingJan = screen.getByText('Closing Balance').closest('tr')!.querySelectorAll('td')[1]
+            expect(closingJan.textContent).toBe('4,700.00')
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     // =========================================================================
     // Cash flow (on by default)
     // =========================================================================

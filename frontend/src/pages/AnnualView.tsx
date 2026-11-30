@@ -804,17 +804,16 @@ function AnnualView() {
                                     })
                                 ) : (
                                     (() => {
-                                        // Compute cash flow for the flat view (single group or filtered)
-                                        const flatGroup = filterGroup || 'General'
+                                        // Compute cash flow for the flat view (single group or filtered).
+                                        // The group whose opening balance it starts from, also the
+                                        // name on the subtotal rows: the filtered group, else the one
+                                        // group that has rows (e.g. a year only UK has planned yet)
+                                        const flatGroup = filterGroup || annualGroupSections[0]?.group || 'General'
                                         // /plan?group= only filters budgets — schedules and
                                         // transactions from every group still arrive — so a
                                         // filtered view counts only its own group's rows.
                                         // Unfiltered (a single group section), count everything.
                                         const flatRowsGroup = filterGroup || null
-                                        // Name on the subtotal rows: the filtered group, else
-                                        // the one group that has rows (e.g. a year only UK
-                                        // has planned yet)
-                                        const flatSectionGroup = filterGroup || annualGroupSections[0]?.group || 'General'
                                         const flatClosing = annualPlan
                                             ? computeClosingBalances(annualPlan, flatGroup, flatRowsGroup, today, catMap)
                                             : Array<number>(12).fill(0)
@@ -833,7 +832,7 @@ function AnnualView() {
                                                 )}
 
                                                 {renderSplitRows(
-                                                    flatSectionGroup,
+                                                    flatGroup,
                                                     parentCats.map((parent) => ({ parent, children: childrenOf(parent[0]) })),
                                                 )}
 
