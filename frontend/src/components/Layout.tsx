@@ -67,7 +67,10 @@ function Layout({ children }: Props) {
         <div className="min-h-screen bg-ocean-900 flex flex-col">
 
             {/* ── Navigation bar ─────────────────────────────────────────── */}
-            <nav className="bg-ocean-950 border-b border-ocean-700 no-print">
+            {/* sticky top-0 keeps it pinned while the page scrolls. z-30 sits
+                above page-level sticky elements (Annual view header uses z-10/z-20).
+                The solid bg stops content showing through as it scrolls under. */}
+            <nav className="sticky top-0 z-30 bg-ocean-950 border-b border-ocean-700 no-print">
 
                 {/* Main nav row — always visible */}
                 <div className="px-4 sm:px-6 py-3 flex items-center justify-between">
@@ -123,7 +126,9 @@ function Layout({ children }: Props) {
 
                 {/* Mobile dropdown — slides in below the nav row when open */}
                 {menuOpen && (
-                    <div className="md:hidden border-t border-ocean-700 px-4 py-3 flex flex-col gap-1">
+                    // Capped + scrollable: the nav is sticky, so on a short phone screen
+                    // an uncapped menu would run off the bottom with no way to reach it.
+                    <div className="md:hidden border-t border-ocean-700 px-4 py-3 flex flex-col gap-1 max-h-[calc(100vh-4rem)] overflow-y-auto">
 
                         {/* Nav links stacked vertically */}
                         <Link to="/dashboard"    className={navClass(['/dashboard', '/plan'])}  onClick={() => setMenuOpen(false)}>Dashboard</Link>
