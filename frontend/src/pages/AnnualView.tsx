@@ -13,7 +13,8 @@
 // Table structure:
 //   Header row : Category | Jan | Feb | … | Dec | Total
 //   Body rows  : one row per active category (parent rows first, children indented)
-//   Footer row : Total | <monthly total per col> | <grand total>
+//   Footer rows: Net (GBP) / Net (EUR) … — income − expenses per month, one row
+//                per currency (never adds £ to €, or income to expenses)
 //
 // Display rules:
 //   - Months that are over show actual (cleared/reconciled) amounts, marked
@@ -29,8 +30,7 @@
 //   - Zero amounts show as "—" rather than "0.00" to reduce visual noise.
 //   - Amounts shown without currency symbol — just the number (e.g. "950.00").
 //   - The annual total column sums all 12 months for each category.
-//   - The monthly totals footer sums all categories for each month.
-//   - Bottom-right cell is the grand total (sum of all totals).
+//   - The footer nets income against expenses per month, per currency.
 //
 // Year navigation:
 //   < Prev and Next > buttons decrement/increment the year state.
@@ -50,13 +50,14 @@ import { Link } from 'react-router-dom'
 import Layout from '../components/Layout'
 import { annualPlanCache } from '../lib/annualPlanCache'
 import { fmtCurrency, fmtAmount } from '../lib/formatting'
-import { GROUP_ORDER } from '../lib/budgetGroups'
+import { GROUP_ORDER, defaultGroupCurrency } from '../lib/budgetGroups'
 import { getApiBaseUrl } from '../lib/api'
 import { buildCsvContent, downloadCsv } from '../lib/csvExport'
 import {
     aggregateByCategory,
     computeClosingBalances,
     incomeCategoryIds,
+    netByCurrency,
     showsActuals,
     withActualsForPastMonths,
     type CategoryYear,
@@ -230,7 +231,7 @@ function AnnualView() {
         const token = localStorage.getItem('access_token')
         const headers = { Authorization: `Bearer ${token}` }
         const ob = annualPlan?.opening_balances?.find(b => b.group === groupName)
-        const currency = groupName === 'España' ? 'EUR' : 'GBP'
+        const currency = ob?.currency ?? defaultGroupCurrency(groupName)
 
         if (ob) {
             await axios.put(`${getApiBaseUrl()}/api/v1/opening-balances/${ob.id}`,
@@ -409,14 +410,24 @@ function AnnualView() {
     // and its children would render as orphan top-level rows instead of
     // nesting under the parent header. The backend sends synthetic parent
     // entries for exactly this purpose (plan.py Step 7b).
+    //
+    // Filtered to one group, only that group's rows count: /plan?group= still
+    // sends every group's schedules and transactions, and the closing balance
+    // and net footer count this group only, so the rows must match them.
+    const inFilterGroup = (id: string) =>
+        !filterGroup || (catMap.get(id)!.group ?? 'General') === filterGroup
     const hasAmounts = (id: string) =>
+        inFilterGroup(id) &&
         [catMap.get(id)!, plannedMap.get(id)!].some((d) => d.amounts.some((a) => parseFloat(a) !== 0))
     const activeCats = [...catMap.entries()].filter(([id]) => {
         const hasActiveChildren = [...catMap.entries()].some(
             ([childId, cd]) => cd.parentId === id && hasAmounts(childId)
         )
         return hasAmounts(id) || hasActiveChildren
-    })
+    }).map(([id, d]): [string, CatData] =>
+        // A parent from another group kept only to head this group's children:
+        // show it as a header without its own (uncounted) amounts
+        inFilterGroup(id) ? [id, d] : [id, { ...d, amounts: Array<string>(12).fill('0.00') }])
 
     // --- Build display order: parents first, children indented below them ---
     // Same "promote orphaned children" pattern used in MonthlyPlanView:
@@ -480,14 +491,21 @@ function AnnualView() {
     }
     const showAnnualGroupSections = !filterGroup && annualGroupSections.length > 1
 
-    // --- Monthly totals: sum all active categories for each month column ---
-    const monthTotals = Array.from({ length: 12 }, (_, i) =>
-        activeCats
-            .reduce((sum, [, d]) => sum + parseFloat(d.amounts[i]), 0)
-            .toFixed(2)
-    )
-    // Grand total: sum of all monthly totals
-    const grandTotal = sumAmounts(monthTotals)
+    // --- Footer: net (income − expenses) per month, one row per currency ---
+    // A group's currency is its opening balance's, else the default (España €,
+    // else £). Filtered to one group, count only that group — like the closing
+    // balance, since /plan?group= still sends other groups' schedules.
+    const groupCurrency = (g: string) =>
+        annualPlan?.opening_balances?.find((b) => b.group === g)?.currency ?? defaultGroupCurrency(g)
+    const currencyOrder = [...new Set(GROUP_ORDER.map(groupCurrency))]
+    const rank = (c: string) => (currencyOrder.includes(c) ? currencyOrder.indexOf(c) : currencyOrder.length)
+    const netRows = [...netByCurrency(catMap, groupCurrency, filterGroup || null)]
+        .sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b))
+        .map(([currency, months]) => ({
+            label: `Net (${currency})`,
+            months,
+            total: Math.round(months.reduce((s, n) => s + n, 0) * 100) / 100,
+        }))
 
     // --- CSV export ---
     // When group sections are active, the CSV mirrors the displayed grouping
@@ -516,7 +534,9 @@ function AnnualView() {
                 }
             }
         }
-        csvRows.push(['Total', ...monthTotals, grandTotal])
+        for (const { label, months, total } of netRows) {
+            csvRows.push([label, ...months.map((n) => n.toFixed(2)), total.toFixed(2)])
+        }
 
         downloadCsv(buildCsvContent([header, ...csvRows]), `tidal-annual-${year}.csv`)
     }
@@ -852,20 +872,21 @@ function AnnualView() {
                                 )}
                             </tbody>
 
-                            {/* Monthly totals footer — sums all categories per column */}
+                            {/* Footer: net (income − expenses) per currency */}
                             <tfoot>
-                                <tr className="border-t-2 border-ocean-600 bg-ocean-950">
-                                    <td className="px-4 py-3 text-slate-100 font-bold sticky left-0 z-[5] bg-ocean-950">Total</td>
-                                    {monthTotals.map((t, i) => (
-                                        <td key={i} className="px-3 py-3 text-right text-sky-400 font-bold">
-                                            {fmt(t)}
+                                {netRows.map(({ label, months, total }, rowIdx) => (
+                                    <tr key={label} className={`${rowIdx === 0 ? 'border-t-2 border-ocean-600' : 'border-t border-ocean-700'} bg-ocean-950`}>
+                                        <td className="px-4 py-3 text-slate-100 font-bold sticky left-0 z-[5] bg-ocean-950">{label}</td>
+                                        {months.map((n, i) => (
+                                            <td key={i} className={`px-3 py-3 text-right font-bold ${n < 0 ? 'text-danger' : 'text-sky-400'}`}>
+                                                {fmt(n.toFixed(2))}
+                                            </td>
+                                        ))}
+                                        <td className={`px-4 py-3 text-right font-bold ${total < 0 ? 'text-danger' : 'text-teal-400'}`}>
+                                            {fmt(total.toFixed(2))}
                                         </td>
-                                    ))}
-                                    {/* Grand total: bottom-right cell */}
-                                    <td className="px-4 py-3 text-right text-teal-400 font-bold">
-                                        {fmt(grandTotal)}
-                                    </td>
-                                </tr>
+                                    </tr>
+                                ))}
                             </tfoot>
                         </table>
                     </div>

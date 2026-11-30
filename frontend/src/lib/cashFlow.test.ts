@@ -8,6 +8,7 @@ import {
     aggregateByCategory,
     computeClosingBalances,
     incomeCategoryIds,
+    netByCurrency,
     showsActuals,
     withActualsForPastMonths,
 } from './cashFlow'
@@ -224,5 +225,41 @@ describe('tracking start date', () => {
     it('without a tracking start, every month that is over shows actuals', () => {
         expect(showsActuals(2026, 0, JUNE_15_2026, null)).toBe(true)
         expect(showsActuals(2026, 5, JUNE_15_2026, null)).toBe(false) // current month
+    })
+})
+
+describe('netByCurrency', () => {
+    const currencyOf = (group: string) => (group === 'España' ? 'EUR' : 'GBP')
+
+    it('nets income minus expenses per month, separately for each currency', () => {
+        const p = plan(2027, [
+            row({ category_id: 'rent', planned: '100.00', group: 'UK' }),
+            row({ category_id: 'salary', planned: '300.00', group: 'UK', is_income: true }),
+            row({ category_id: 'misc', planned: '10.00', group: null }),       // General → GBP
+            row({ category_id: 'groceries-es', planned: '20.00', group: 'España' }),
+        ])
+
+        const net = netByCurrency(aggregateByCategory(p), currencyOf)
+
+        expect(net.get('GBP')).toEqual(Array(12).fill(190))   // 300 - 100 - 10
+        expect(net.get('EUR')).toEqual(Array(12).fill(-20))
+    })
+
+    it('with rowsGroup set, only counts that group', () => {
+        const p = plan(2027, [
+            row({ category_id: 'rent', planned: '100.00', group: 'UK' }),
+            row({ category_id: 'groceries-es', planned: '20.00', group: 'España' }),
+        ])
+
+        const net = netByCurrency(aggregateByCategory(p), currencyOf, 'UK')
+
+        expect([...net.keys()]).toEqual(['GBP'])
+    })
+
+    it('counts the amounts it is given, so shown actuals feed the net', () => {
+        const p = plan(2026, [row({ planned: '100.00', actual: '40.00', group: 'UK' })])
+        const shown = withActualsForPastMonths(aggregateByCategory(p), 2026, JUNE_15_2026)
+
+        expect(netByCurrency(shown, currencyOf).get('GBP')![0]).toBe(-40)
     })
 })

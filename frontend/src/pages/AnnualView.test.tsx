@@ -555,14 +555,14 @@ describe('AnnualView', () => {
             expect(cells[2].textContent).toBe('35.00')
         })
 
-        it('monthly totals use the shown amounts, matching the closing balance', async () => {
+        it('the net row uses the shown amounts, matching the closing balance', async () => {
             vi.mocked(axios.get).mockResolvedValueOnce({ data: rentRows() })
 
             render(<MemoryRouter><AnnualView /></MemoryRouter>)
 
             await screen.findByText('Rent')
-            const totalCells = screen.getByText('Total', { selector: 'td' }).closest('tr')!.querySelectorAll('td')
-            expect(totalCells[2].textContent).toBe('155.00') // Feb: 120 + 35
+            const netCells = screen.getByText(/^Net/, { selector: 'td' }).closest('tr')!.querySelectorAll('td')
+            expect(netCells[2].textContent).toBe('-155.00') // Feb: -(120 + 35)
 
             const closingCells = screen.getByText('Closing Balance').closest('tr')!.querySelectorAll('td')
             expect(closingCells[2].textContent).toBe('-235.00') // -(80) - (155)
@@ -765,6 +765,74 @@ describe('AnnualView', () => {
         const cells = (await screen.findByText('Rent')).closest('tr')!.querySelectorAll('td')
         expect(cells[13].textContent).toBe('1,160.00') // 2 × 80 + 10 × 100
         expect(cells[13].querySelector('a')).toBeNull()
+    })
+
+    // =========================================================================
+    // Footer: net (income − expenses) per currency, never income + expenses
+    // =========================================================================
+
+    describe('net footer', () => {
+        // UK (GBP): rent 1000, salary 3000. España (EUR): groceries 200.
+        const twoCurrencies = () => makeAnnualPlan(2026, {
+            0: [
+                makePlanRow({ category_id: 'cat-rent', category_name: 'Rent', planned: '1000.00', group: 'UK' }),
+                makePlanRow({ category_id: 'cat-salary', category_name: 'Salary', planned: '3000.00', group: 'UK', is_income: true }),
+                makePlanRow({ category_id: 'cat-es', category_name: 'Groceries ES', planned: '200.00', group: 'España' }),
+            ],
+        })
+        const netRow = (currency: string) =>
+            screen.getByText(`Net (${currency})`, { selector: 'td' }).closest('tr')!.querySelectorAll('td')
+
+        it('shows one net row per currency, income minus expenses', async () => {
+            vi.mocked(axios.get).mockResolvedValueOnce({ data: twoCurrencies() })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+            await screen.findByText('Rent')
+
+            expect(netRow('GBP')[1].textContent).toBe('2,000.00')   // 3000 - 1000
+            expect(netRow('GBP')[13].textContent).toBe('2,000.00')  // year total
+            expect(netRow('EUR')[1].textContent).toBe('-200.00')
+            expect(screen.queryByText('Total', { selector: 'td' })).not.toBeInTheDocument()
+        })
+
+        it('uses the currency recorded on a group\'s opening balance', async () => {
+            const plan = makeAnnualPlan(2026, {
+                0: [makePlanRow({ category_name: 'Bills', planned: '50.00', group: 'UK' })],
+            }, [{ id: 'ob-1', group: 'UK', year: 2026, opening_balance: '0.00', currency: 'USD' }])
+            vi.mocked(axios.get).mockResolvedValueOnce({ data: plan })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+            await screen.findByText('Bills')
+
+            expect(netRow('USD')[1].textContent).toBe('-50.00')
+        })
+
+        it('CSV export ends with the net rows instead of a total', async () => {
+            vi.mocked(axios.get).mockResolvedValueOnce({ data: twoCurrencies() })
+            let capturedCsv = ''
+            const origBlob = globalThis.Blob
+            globalThis.Blob = class MockBlob {
+                constructor(parts: string[]) { capturedCsv = parts[0] }
+            } as unknown as typeof Blob
+            const origCreate = URL.createObjectURL
+            URL.createObjectURL = () => 'blob:mock'
+            const origRevoke = URL.revokeObjectURL
+            URL.revokeObjectURL = () => {}
+            try {
+                render(<MemoryRouter><AnnualView /></MemoryRouter>)
+                await screen.findByText('Rent')
+                await userEvent.click(screen.getByRole('button', { name: /export csv/i }))
+
+                expect(capturedCsv).toContain('"Net (GBP)","2000.00"')
+                // escapeCsvCell's formula-injection guard prefixes a leading "-"
+                expect(capturedCsv).toContain('"Net (EUR)"," -200.00"')
+                expect(capturedCsv).not.toMatch(/^"Total"/m)
+            } finally {
+                globalThis.Blob = origBlob
+                URL.createObjectURL = origCreate
+                URL.revokeObjectURL = origRevoke
+            }
+        })
     })
 
     // =========================================================================
@@ -1032,6 +1100,48 @@ describe('AnnualView', () => {
         } finally {
             vi.useRealTimers()
         }
+    })
+
+    it("filtered to one group, shows only that group's rows, so the net footer adds up", async () => {
+        // Server returns schedule rows from every group even when filtered
+        const rows = [
+            makePlanRow({ category_id: 'uk', category_name: 'Rent', planned: '100.00', group: 'UK' }),
+            makePlanRow({ category_id: 'es', category_name: 'Mercado', planned: '50.00', group: 'España' }),
+        ]
+        vi.mocked(axios.get).mockResolvedValue({ data: makeAnnualPlan(2027, { 0: rows }) })
+
+        render(<MemoryRouter><AnnualView /></MemoryRouter>)
+
+        await screen.findByText('Mercado')
+        await userEvent.selectOptions(screen.getByLabelText('Budget group'), 'España')
+
+        await waitFor(() => expect(screen.queryByText('Rent')).not.toBeInTheDocument())
+        expect(screen.getByText('Mercado')).toBeInTheDocument()
+        const netCells = screen.getByText('Net (EUR)', { selector: 'td' }).closest('tr')!.querySelectorAll('td')
+        expect(netCells[1].textContent).toBe('-50.00')
+        expect(screen.queryByText('Net (GBP)', { selector: 'td' })).not.toBeInTheDocument()
+    })
+
+    it('filtered, keeps a parent from another group as the header of its in-group children', async () => {
+        const rows = [
+            makePlanRow({ category_id: 'home', category_name: 'Home', planned: '30.00', group: null }),
+            makePlanRow({ category_id: 'es-rent', category_name: 'Alquiler', parent_category_id: 'home', planned: '50.00', group: 'España' }),
+            makePlanRow({ category_id: 'uk-rent', category_name: 'UK Rent', parent_category_id: 'home', planned: '100.00', group: 'UK' }),
+        ]
+        vi.mocked(axios.get).mockResolvedValue({ data: makeAnnualPlan(2027, { 0: rows }) })
+
+        render(<MemoryRouter><AnnualView /></MemoryRouter>)
+
+        await screen.findByText('Alquiler')
+        await userEvent.selectOptions(screen.getByLabelText('Budget group'), 'España')
+
+        await waitFor(() => expect(screen.queryByText('UK Rent')).not.toBeInTheDocument())
+        // Home's own 30.00 is General money: not counted, so not shown either
+        const homeCells = screen.getByText('Home').closest('tr')!.querySelectorAll('td')
+        expect(homeCells[1].textContent).toBe('—')
+        expect(screen.getByText('Alquiler')).toBeInTheDocument()
+        const netCells = screen.getByText('Net (EUR)', { selector: 'td' }).closest('tr')!.querySelectorAll('td')
+        expect(netCells[1].textContent).toBe('-50.00')
     })
 
     it('does not get stuck loading when the reload after an inline opening balance save fails', async () => {

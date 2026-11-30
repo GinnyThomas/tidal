@@ -114,7 +114,9 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 - Closing balance maths lives in `lib/cashFlow.ts` → `aggregateByCategory()` +
   `computeClosingBalances()`; plan response types in `lib/planTypes.ts`
 - `/plan?group=` filters **budgets only** (schedules/transactions from all groups
-  still arrive), so a filtered Annual view's cash flow filters rows client-side
+  still arrive), so a filtered Annual view filters rows client-side: the table, the
+  cash flow and the net footer all count that group only (a parent from another group
+  stays as a header for its in-group children, with its own amounts blanked)
 
 **Password Reset:**
 - Login → "Forgot password?" → `/forgot-password` → email link → `/reset-password?token=…`
@@ -228,6 +230,9 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
   Years 2000–2100 only (backend 422 + frontend check: a half-typed year like 0020 is a
   valid date). Saved on blur; a half-edited input (`validity.badInput`) reverts, not clears
 - Expenses/Income shown in separate sub-sections within each group
+- Footer: one "Net (CUR)" row per currency = income − expenses per month (`netByCurrency()`
+  in `lib/cashFlow.ts`). A group's currency = its opening balance's, else `defaultGroupCurrency()`
+  (España → EUR, else GBP). Never adds £ to €, or income to expenses. Same rows end the CSV
 - Default: cash flow ON
 
 **CSV Import (`ImportCsvPage.tsx`):**
