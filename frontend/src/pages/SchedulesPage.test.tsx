@@ -7,8 +7,9 @@
 //   Show Inactive toggle, and form toggle for Add Schedule.
 //
 // Two axios.get calls happen on mount: accounts, schedules.
-// Mocks must be queued in that order. Categories are no longer fetched by
-// the page — category_name comes directly from each schedule in the API response.
+// Mocks must be queued in that order. Category names come from each schedule;
+// only a category_id filter adds a third call (categories, for the chip name),
+// so those tests mock by URL instead (mockByUrl).
 
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -515,14 +516,10 @@ describe('SchedulesPage', () => {
     // =========================================================================
 
     it('filters schedules by category_id from URL search params', async () => {
-        vi.mocked(axios.get)
-            .mockResolvedValueOnce({ data: [makeAccount()] })
-            .mockResolvedValueOnce({
-                data: [
-                    makeSchedule({ id: 'sch-1', name: 'Netflix', category_id: 'cat-001' }),
-                    makeSchedule({ id: 'sch-2', name: 'Salary', category_id: 'cat-002', category_name: 'Income' }),
-                ],
-            })
+        mockByUrl([
+            makeSchedule({ id: 'sch-1', name: 'Netflix', category_id: 'cat-001' }),
+            makeSchedule({ id: 'sch-2', name: 'Salary', category_id: 'cat-002', category_name: 'Income' }),
+        ])
 
         render(
             <MemoryRouter initialEntries={['/schedules?category_id=cat-001']}>
@@ -537,6 +534,77 @@ describe('SchedulesPage', () => {
         expect(screen.queryByText('Salary')).not.toBeInTheDocument()
         // Filter badge visible
         expect(screen.getByText(/filtered by/i)).toBeInTheDocument()
+    })
+
+    // A category filter (drill-down from the Annual / Monthly plan) answers by
+    // URL rather than call order: it adds a categories fetch for the chip name.
+    function mockByUrl(
+        schedules: ReturnType<typeof makeSchedule>[],
+        categories: ReturnType<typeof makeCategory>[] | Error = [makeCategory()],
+    ) {
+        vi.mocked(axios.get).mockImplementation((url: string) => {
+            if (url.endsWith('/api/v1/accounts')) return Promise.resolve({ data: [makeAccount()] })
+            if (url.endsWith('/api/v1/schedules')) return Promise.resolve({ data: schedules })
+            if (url.endsWith('/api/v1/categories')) {
+                return categories instanceof Error ? Promise.reject(categories) : Promise.resolve({ data: categories })
+            }
+            return Promise.reject(new Error(`unexpected GET ${url}`))
+        })
+    }
+
+    function renderAt(path: string) {
+        render(
+            <MemoryRouter initialEntries={[path]}>
+                <Routes>
+                    <Route path="/schedules" element={<SchedulesPage />} />
+                </Routes>
+            </MemoryRouter>
+        )
+    }
+
+    it('names the filtered category even when it has no schedules', async () => {
+        mockByUrl([], [makeCategory({ id: 'cat-009', name: 'Groceries' })])
+
+        renderAt('/schedules?category_id=cat-009')
+
+        expect(await screen.findByText(/no schedules for groceries/i)).toBeInTheDocument()
+        // The chip shows the name, never the raw id
+        expect(screen.queryByText('cat-009')).not.toBeInTheDocument()
+    })
+
+    it('points a filtered empty list at Budgets, where the planned amount may come from', async () => {
+        mockByUrl([], [makeCategory({ id: 'cat-009', name: 'Groceries' })])
+
+        renderAt('/schedules?category_id=cat-009')
+
+        const link = await screen.findByRole('link', { name: /budgets/i })
+        expect(link).toHaveAttribute('href', '/budgets')
+        // Not the generic first-run message
+        expect(screen.queryByText(/add one to get started/i)).not.toBeInTheDocument()
+    })
+
+    it('includes inactive schedules when arriving with a category filter', async () => {
+        // Inactive schedules still count in the plan for the months they ran,
+        // so a drill-down that hid them would miss part of the figure.
+        mockByUrl([makeSchedule({ id: 'sch-1', name: 'Old gym', active: false })])
+
+        renderAt('/schedules?category_id=cat-001')
+
+        expect(await screen.findByText('Old gym')).toBeInTheDocument()
+        expect(axios.get).toHaveBeenCalledWith(
+            `${getApiBaseUrl()}/api/v1/schedules`,
+            expect.objectContaining({ params: { include_inactive: true } }),
+        )
+        expect(screen.getByRole('button', { name: 'Hide Inactive' })).toBeInTheDocument()
+    })
+
+    it('falls back to a generic label when categories cannot be loaded', async () => {
+        mockByUrl([], new Error('Network error'))
+
+        renderAt('/schedules?category_id=cat-009')
+
+        expect(await screen.findByText(/no schedules for this category/i)).toBeInTheDocument()
+        expect(screen.queryByText('cat-009')).not.toBeInTheDocument()
     })
 
     // =========================================================================

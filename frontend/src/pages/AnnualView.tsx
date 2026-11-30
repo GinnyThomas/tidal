@@ -48,6 +48,7 @@ import axios from 'axios'
 import React, { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import Layout from '../components/Layout'
+import PlannedAmount from '../components/PlannedAmount'
 import { annualPlanCache } from '../lib/annualPlanCache'
 import { fmtCurrency, fmtAmount } from '../lib/formatting'
 import { GROUP_ORDER, defaultGroupCurrency } from '../lib/budgetGroups'
@@ -62,6 +63,7 @@ import {
     withActualsForPastMonths,
     type CategoryYear,
 } from '../lib/cashFlow'
+import { plannedSources } from '../lib/plannedSources'
 import type { AnnualPlan } from '../lib/planTypes'
 
 // --- Display helpers ---
@@ -71,17 +73,6 @@ const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
 
 // Alias fmtAmount as fmt for shorter usage in this file.
 const fmt = fmtAmount
-
-// Non-zero planned amounts render as /schedules links with comma formatting.
-// When categoryId is provided, the link drills down to that category's schedules.
-function fmtPlanned(amount: string, categoryId?: string): React.ReactNode {
-    const n = parseFloat(amount)
-    if (n === 0) return '—'
-    const to = categoryId
-        ? `/schedules?${new URLSearchParams({ category_id: categoryId }).toString()}`
-        : '/schedules'
-    return <Link to={to} className="hover:underline">{fmtCurrency(n)}</Link>
-}
 
 // Non-zero actual amounts (months that are over) link to that category's
 // transactions for the month, so an odd figure can be traced to what made it.
@@ -388,14 +379,29 @@ function AnnualView() {
         ? withActualsForPastMonths(plannedMap, annualPlan.year, today, trackingStart)
         : new Map<string, CatData>()
     const isPast = (monthIdx: number) => showsActuals(year, monthIdx, today, trackingStart)
+    // Planned figure linked to its source: Schedules, Budgets, or a breakdown
+    // of both (PlannedAmount). monthIdx null = the row's year total.
+    const fmtPlanned = (amount: string, categoryId: string, monthIdx: number | null): React.ReactNode => {
+        if (!annualPlan) return '—'
+        const name = catMap.get(categoryId)?.name ?? ''
+        const title = monthIdx === null ? `${name} · ${year}` : `${name} · ${MONTH_ABBR[monthIdx]} ${year}`
+        return (
+            <PlannedAmount
+                amount={amount}
+                categoryId={categoryId}
+                sources={plannedSources(annualPlan, categoryId, monthIdx)}
+                title={title}
+            />
+        )
+    }
     // Category cell: actual (linked to transactions) for past months, else planned
     const fmtCell = (amount: string, categoryId: string, monthIdx: number) =>
-        isPast(monthIdx) ? fmtActual(amount, categoryId, year, monthIdx) : fmtPlanned(amount, categoryId)
-    // Row total: links to schedules only while it's purely planned. Once any
+        isPast(monthIdx) ? fmtActual(amount, categoryId, year, monthIdx) : fmtPlanned(amount, categoryId, monthIdx)
+    // Row total: links to its sources only while it's purely planned. Once any
     // month shows actuals it mixes the two, and no single page explains it.
     const anyActualMonth = MONTH_ABBR.some((_, i) => isPast(i))
     const fmtRowTotal = (total: string, categoryId: string) =>
-        !anyActualMonth ? fmtPlanned(total, categoryId)
+        !anyActualMonth ? fmtPlanned(total, categoryId, null)
             : parseFloat(total) === 0 ? '—' : fmtCurrency(parseFloat(total))
     const incomeIds = incomeCategoryIds(catMap)
 
