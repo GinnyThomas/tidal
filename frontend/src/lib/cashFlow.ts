@@ -10,7 +10,10 @@
 // Rules:
 //   - Past months use actual amounts; the current and future months use
 //     planned amounts (actuals aren't final until the month is over).
-//   - is_income categories add to the balance; everything else subtracts.
+//   - Income is decided per parent block (see incomeCategoryIds): if the
+//     parent or any child is is_income, the whole block counts as income —
+//     the same rule the table uses to place rows in the Income section.
+//     Income adds to the balance; everything else subtracts.
 //   - A category's group is the first non-null group it has in any month,
 //     falling back to 'General'.
 
@@ -53,6 +56,34 @@ export function aggregateByCategory(plan: AnnualPlan): Map<string, CategoryYear>
 }
 
 /**
+ * Ids of every category the Annual view treats as income.
+ *
+ * A parent and its children form one block. The block is income if the
+ * parent OR any child has is_income, and then every category in it counts
+ * as income. This is the rule the table uses to put a block in the Income
+ * section, so the closing balance adds exactly what the table shows as
+ * income — a child with its own flag left off (e.g. a second salary under
+ * an "Income" parent) can't be shown as income yet subtracted as an expense.
+ *
+ * A child whose parent isn't in the plan is its own block.
+ */
+export function incomeCategoryIds(categories: Map<string, CategoryYear>): Set<string> {
+    const blockOf = (id: string, c: CategoryYear) =>
+        c.parentId !== null && categories.has(c.parentId) ? c.parentId : id
+
+    const incomeBlocks = new Set<string>()
+    for (const [id, c] of categories) {
+        if (c.isIncome) incomeBlocks.add(blockOf(id, c))
+    }
+
+    const ids = new Set<string>()
+    for (const [id, c] of categories) {
+        if (incomeBlocks.has(blockOf(id, c))) ids.add(id)
+    }
+    return ids
+}
+
+/**
  * Closing balance at the end of each month (index 0 = January).
  *
  * @param openingGroup  whose opening balance to start from (missing → 0)
@@ -72,9 +103,10 @@ export function computeClosingBalances(
         plan.year < today.getFullYear() ||
         (plan.year === today.getFullYear() && monthIdx < today.getMonth())
 
-    const counted = [...categories.values()].filter(
-        (c) => rowsGroup === null || (c.group ?? 'General') === rowsGroup,
-    )
+    const incomeIds = incomeCategoryIds(categories)
+    const counted = [...categories.entries()]
+        .filter(([, c]) => rowsGroup === null || (c.group ?? 'General') === rowsGroup)
+        .map(([id, c]) => ({ ...c, isIncome: incomeIds.has(id) }))
 
     const ob = plan.opening_balances?.find((b) => b.group === openingGroup)
     let running = ob ? parseFloat(ob.opening_balance) : 0

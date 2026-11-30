@@ -45,7 +45,7 @@ import { fmtCurrency, fmtAmount } from '../lib/formatting'
 import { GROUP_ORDER } from '../lib/budgetGroups'
 import { getApiBaseUrl } from '../lib/api'
 import { buildCsvContent, downloadCsv } from '../lib/csvExport'
-import { aggregateByCategory, computeClosingBalances, type CategoryYear } from '../lib/cashFlow'
+import { aggregateByCategory, computeClosingBalances, incomeCategoryIds, type CategoryYear } from '../lib/cashFlow'
 import type { AnnualPlan } from '../lib/planTypes'
 
 // --- Display helpers ---
@@ -306,6 +306,7 @@ function AnnualView() {
     // computeClosingBalances from this same aggregation, so the two can't drift.
     type CatData = CategoryYear
     const catMap = annualPlan ? aggregateByCategory(annualPlan) : new Map<string, CatData>()
+    const incomeIds = incomeCategoryIds(catMap)
 
     // Filter to categories that have at least one non-zero planned amount.
     // Categories with zero planned in every month add visual noise without value.
@@ -548,14 +549,15 @@ function AnnualView() {
                                                     </tr>
                                                 )}
                                                 {/* Expense rows first, then income rows.
-                                                    An entry counts as "income" if the parent is income
-                                                    OR any of its children are income — this keeps a
+                                                    incomeCategoryIds() decides: a block is income if
+                                                    the parent OR any child is income, which keeps a
                                                     mixed parent (e.g. "Income" parent with "Salary"
                                                     child) in the income section rather than splitting
-                                                    it across both. */}
+                                                    it across both. The closing balance uses the same
+                                                    rule, so it adds exactly what's shown as income. */}
                                                 {(() => {
-                                                    const isIncomeEntry = ({ parent: [, d], children }: { parent: AnnualEntry; children: AnnualEntry[] }) =>
-                                                        d.isIncome || children.some(([, cd]) => cd.isIncome)
+                                                    const isIncomeEntry = ({ parent: [parentId] }: { parent: AnnualEntry; children: AnnualEntry[] }) =>
+                                                        incomeIds.has(parentId)
                                                     const expenseEntries = entries.filter(e => !isIncomeEntry(e))
                                                     const incomeEntries = entries.filter(isIncomeEntry)
 
