@@ -48,6 +48,9 @@
     font-family: system-ui, -apple-system, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    /* The nav bar is sticky (Layout.tsx), so scrollIntoView({ block: 'start' })
+       on edit forms would tuck them under it. Reserve the nav's height (~57px). */
+    scroll-padding-top: 4.5rem;
   }
 
   body {
