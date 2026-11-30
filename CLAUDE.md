@@ -228,6 +228,9 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
   Years 2000–2100 only (backend 422 + frontend check: a half-typed year like 0020 is a
   valid date). Saved on blur; a half-edited input (`validity.badInput`) reverts, not clears
 - Expenses/Income shown in separate sub-sections within each group
+- Footer: one "Net (CUR)" row per currency = income − expenses per month (`netByCurrency()`
+  in `lib/cashFlow.ts`). A group's currency = its opening balance's, else `defaultGroupCurrency()`
+  (España → EUR, else GBP). Never adds £ to €, or income to expenses. Same rows end the CSV
 - Default: cash flow ON
 
 **CSV Import (`ImportCsvPage.tsx`):**

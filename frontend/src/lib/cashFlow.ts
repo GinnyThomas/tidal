@@ -158,3 +158,40 @@ export function computeClosingBalances(
     }
     return closing
 }
+
+/**
+ * Net (income − expenses) per month, one series per currency.
+ *
+ * Groups can be in different currencies (UK in £, España in €), so amounts
+ * are never added across currencies. Each category counts in its group's
+ * currency (group null → 'General'); income per incomeCategoryIds, so this
+ * matches how the closing balance moves.
+ *
+ * @param categories  the amounts to count — pass the shown amounts
+ *                    (withActualsForPastMonths) to match the table
+ * @param currencyOf  a group's currency
+ * @param rowsGroup   only count this group; null counts all
+ */
+export function netByCurrency(
+    categories: Map<string, CategoryYear>,
+    currencyOf: (group: string) => string,
+    rowsGroup: string | null = null,
+): Map<string, number[]> {
+    const incomeIds = incomeCategoryIds(categories)
+    const net = new Map<string, number[]>()
+    for (const [id, c] of categories) {
+        const group = c.group ?? 'General'
+        if (rowsGroup !== null && group !== rowsGroup) continue
+        const currency = currencyOf(group)
+        const series = net.get(currency) ?? Array<number>(12).fill(0)
+        c.amounts.forEach((a, i) => {
+            series[i] += incomeIds.has(id) ? parseFloat(a) : -parseFloat(a)
+        })
+        net.set(currency, series)
+    }
+    // Round to pennies: summing many decimals as floats leaves 0.000000001s
+    for (const [currency, series] of net) {
+        net.set(currency, series.map((n) => Math.round(n * 100) / 100))
+    }
+    return net
+}

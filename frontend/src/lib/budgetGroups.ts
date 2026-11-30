@@ -7,3 +7,10 @@
 
 export const GROUP_ORDER = ['UK', 'España', 'General'] as const
 export type BudgetGroup = typeof GROUP_ORDER[number] | string
+
+// Currency a group's money is in, when nothing records it: España is euros,
+// everything else pounds. A group's opening balance carries its real
+// currency, so prefer that where there is one.
+export function defaultGroupCurrency(group: string): string {
+    return group === 'España' ? 'EUR' : 'GBP'
+}
