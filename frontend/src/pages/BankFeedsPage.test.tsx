@@ -6,8 +6,11 @@ import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
 import axios from 'axios'
 import BankFeedsPage from './BankFeedsPage'
+import { wait } from '../lib/wait'
 
 vi.mock('axios')
+// Sync all paces BankSync with real delays; tests only check they're asked for.
+vi.mock('../lib/wait', () => ({ wait: vi.fn(() => Promise.resolve()) }))
 
 const makeConnection = (overrides = {}) => ({
     id: 'conn-1',
@@ -260,6 +263,143 @@ describe('BankFeedsPage', () => {
         mockGets({ connections: [expired] })
         renderPage()
         expect(await screen.findByRole('button', { name: /sync now/i })).toBeDisabled()
+    })
+
+    // --- Sync all ---
+
+    describe('Sync all', () => {
+        const link = (id: string, overrides = {}) => ({
+            ...makeConnection().accounts[0], id, name: `Account ${id}`, account_id: 'acc-gbp', ...overrides,
+        })
+        const syncUrl = (id: string) => expect.stringContaining(`/api/v1/bank-feeds/links/${id}/sync`)
+
+        it('is not offered when no account is linked', async () => {
+            mockGets()
+            renderPage()
+            await screen.findByRole('heading', { name: /monzo/i })
+            expect(screen.queryByRole('button', { name: /sync all/i })).not.toBeInTheDocument()
+        })
+
+        it('syncs every linked account on an active connection, skipping the rest', async () => {
+            mockGets({
+                connections: [
+                    makeConnection({ accounts: [link('a'), link('unlinked', { account_id: null }), link('b')] }),
+                    makeConnection({ id: 'conn-2', institution_name: 'Old Bank', status: 'expired', accounts: [link('expired')] }),
+                ],
+            })
+            vi.mocked(axios.post)
+                .mockResolvedValueOnce({ data: { created: 1, skipped_duplicates: 0, skipped_rows: [] } })
+                .mockResolvedValueOnce({ data: { created: 0, skipped_duplicates: 4, skipped_rows: [] } })
+            renderPage()
+            await userEvent.click(await screen.findByRole('button', { name: /sync all/i }))
+
+            expect(await screen.findByText(/0 new, 4 already imported/i)).toBeInTheDocument()
+            expect(screen.getByText(/1 new, 0 already imported/i)).toBeInTheDocument()
+            expect(axios.post).toHaveBeenCalledTimes(2)
+            expect(axios.post).toHaveBeenNthCalledWith(1, syncUrl('a'), {}, expect.anything())
+            expect(axios.post).toHaveBeenNthCalledWith(2, syncUrl('b'), {}, expect.anything())
+        })
+
+        it('carries on after one account fails', async () => {
+            mockGets({ connections: [makeConnection({ accounts: [link('a'), link('b')] })] })
+            vi.mocked(axios.post)
+                .mockRejectedValueOnce({ response: { status: 502, data: { detail: 'The bank feed provider returned an error.' } } })
+                .mockResolvedValueOnce({ data: { created: 2, skipped_duplicates: 0, skipped_rows: [] } })
+            renderPage()
+            await userEvent.click(await screen.findByRole('button', { name: /sync all/i }))
+
+            expect(await screen.findByText(/2 new, 0 already imported/i)).toBeInTheDocument()
+            expect(screen.getByText(/provider returned an error/i)).toBeInTheDocument()
+        })
+
+        it('stops at a rate limit and says which accounts were not synced', async () => {
+            mockGets({ connections: [makeConnection({ accounts: [link('a'), link('b'), link('c')] })] })
+            vi.mocked(axios.post)
+                .mockResolvedValueOnce({ data: { created: 1, skipped_duplicates: 0, skipped_rows: [] } })
+                .mockRejectedValueOnce({ response: { status: 429, data: { detail: 'Too many requests. Try again in 60 seconds.' } } })
+            renderPage()
+            await userEvent.click(await screen.findByRole('button', { name: /sync all/i }))
+
+            expect(await screen.findByText(/too many requests/i)).toBeInTheDocument()
+            expect(screen.getByText(/not synced: rate limit reached/i)).toBeInTheDocument()
+            expect(axios.post).toHaveBeenCalledTimes(2)
+        })
+
+        it('disables syncing, linking, refreshing and removing while running', async () => {
+            mockGets({
+                connections: [makeConnection({ accounts: [link('a'), link('b')] })],
+                providers: [ENABLE_BANKING, BANKSYNC],
+            })
+            // Once, not mockReturnValue: clearAllMocks keeps implementations, so it would leak.
+            vi.mocked(axios.post).mockReturnValueOnce(new Promise<never>(() => {}))
+            renderPage()
+            await userEvent.click(await screen.findByRole('button', { name: /sync all/i }))
+
+            expect(screen.getByRole('button', { name: /syncing all/i })).toBeDisabled()
+            // b isn't the one syncing, so only Sync all can be disabling it.
+            expect(screen.getByRole('button', { name: /sync now/i })).toBeDisabled()
+            expect(screen.getByLabelText(/link account b to/i)).toBeDisabled()
+            expect(screen.getByRole('button', { name: /refresh from banksync/i })).toBeDisabled()
+            expect(screen.getByRole('button', { name: /remove/i })).toBeDisabled()
+        })
+
+        it('stops only the rate-limited provider and carries on with the others', async () => {
+            mockGets({
+                connections: [
+                    makeConnection({ provider: 'banksync', accounts: [link('a'), link('b'), link('c')] }),
+                    makeConnection({ id: 'conn-2', institution_name: 'Santander', accounts: [link('d')] }),
+                ],
+                providers: [ENABLE_BANKING, BANKSYNC],
+            })
+            vi.mocked(axios.post)
+                .mockResolvedValueOnce({ data: { created: 1, skipped_duplicates: 0, skipped_rows: [] } })
+                .mockRejectedValueOnce({ response: { status: 429, data: { detail: 'Too many requests. Try again in 60 seconds.' } } })
+                .mockResolvedValueOnce({ data: { created: 3, skipped_duplicates: 0, skipped_rows: [] } })
+            renderPage()
+            await userEvent.click(await screen.findByRole('button', { name: /sync all/i }))
+
+            expect(await screen.findByText(/3 new, 0 already imported/i)).toBeInTheDocument()
+            expect(axios.post).toHaveBeenCalledTimes(3)
+            expect(axios.post).toHaveBeenNthCalledWith(3, syncUrl('d'), {}, expect.anything())
+            expect(screen.getAllByText(/not synced: rate limit reached/i)).toHaveLength(1)
+        })
+
+        it('spaces BankSync syncs out, but not other providers', async () => {
+            mockGets({
+                connections: [
+                    makeConnection({ provider: 'banksync', accounts: [link('a'), link('b')] }),
+                    makeConnection({ id: 'conn-2', institution_name: 'Santander', accounts: [link('c'), link('d')] }),
+                ],
+                providers: [ENABLE_BANKING, BANKSYNC],
+            })
+            vi.mocked(axios.post).mockResolvedValue({ data: { created: 0, skipped_duplicates: 0, skipped_rows: [] } })
+            renderPage()
+            await userEvent.click(await screen.findByRole('button', { name: /sync all/i }))
+
+            await screen.findByRole('button', { name: /sync all/i })
+            expect(axios.post).toHaveBeenCalledTimes(4)
+            // One gap: before b. Not before a (first BankSync sync) or c/d (Enable Banking).
+            expect(wait).toHaveBeenCalledTimes(1)
+            expect(wait).toHaveBeenCalledWith(7000)
+            vi.mocked(axios.post).mockReset()
+        })
+
+        it('stays disabled while any single sync is still running', async () => {
+            mockGets({ connections: [makeConnection({ accounts: [link('a'), link('b')] })] })
+            let finishA: (value: unknown) => void = () => {}
+            vi.mocked(axios.post)
+                .mockReturnValueOnce(new Promise(resolve => { finishA = resolve }))
+                .mockReturnValueOnce(new Promise<never>(() => {}))
+            renderPage()
+            const [syncA, syncB] = await screen.findAllByRole('button', { name: /sync now/i })
+            await userEvent.click(syncA)
+            await userEvent.click(syncB)
+            finishA({ data: { created: 0, skipped_duplicates: 0, skipped_rows: [] } })
+
+            expect(await screen.findByText(/0 new, 0 already imported/i)).toBeInTheDocument()
+            expect(screen.getByRole('button', { name: /sync all/i })).toBeDisabled()
+            expect(screen.getByRole('button', { name: /syncing…/i })).toBeDisabled()
+        })
     })
 
     // --- Removing ---

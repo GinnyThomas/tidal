@@ -183,6 +183,11 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
   ("couldn't save"), `last_synced_at` untouched
 - `providers_for_user(user)` (plain function) holds the `BANKSYNC_OWNER_EMAIL` gate;
   `get_bank_feed_providers()` is just its `Depends` wrapper. Never bypass it
+- "Sync all" (frontend only): calls the per-link sync endpoint for each linked account on an
+  unexpired connection, one at a time; BankSync syncs 7s apart (`SYNC_ALL_GAP_MS`, like the
+  daily job). Other failures move on; a 429 skips only that provider's remaining accounts
+  ("Not synced: rate limit reached"). Linking, refresh and Remove are disabled while it runs;
+  in-flight syncs are a Set (`syncingIds`), so overlapping Sync nows keep Sync all disabled
 - Sync goes through `services/importer.py` — the SAME code path as CSV import, so
   `external_id` (bank `entry_reference`) + `dedup_hash` stop double imports
 - Sync window: first 90 days; then from last sync minus 7 days (late bookings)
@@ -346,6 +351,7 @@ planned = schedule amounts + budget amounts per category per month:
 - `lib/annualPlanCache.ts` — session cache, invalidated on mutations/logout
 - `lib/axiosConfig.ts` — 401 handler + JWT auto-refresh (< 15 min expiry)
 - `lib/api.ts` — `getApiBaseUrl()`
+- `lib/wait.ts` — `wait(ms)` (own module so tests can mock delays)
 - `lib/csvTemplates.ts` + `lib/csvTemplates/` — bank template registry, `detectTemplate()`
 - `lib/csvParsing.ts` — shared parsing for mapping preview + import (must stay identical: feeds dedup hash)
 - `lib/dedupHash.ts` — client-side dedup hash, mirrors backend `compute_dedup_hash()`
