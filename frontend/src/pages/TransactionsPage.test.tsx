@@ -525,8 +525,8 @@ describe('TransactionsPage', () => {
 
     it('clicking Category header sends sort_by=category_name', async () => {
         mockFetch([makeAccount()], [makeTransaction()])
+        // Re-fetch after sort change (only transactions)
         vi.mocked(axios.get)
-            .mockResolvedValueOnce({ data: [makeAccount()] })
             .mockResolvedValueOnce({ data: paginate([makeTransaction()]) })
 
         render(<MemoryRouter><TransactionsPage /></MemoryRouter>)
@@ -547,8 +547,8 @@ describe('TransactionsPage', () => {
 
     it('clicking Account header sends sort_by=account_name', async () => {
         mockFetch([makeAccount()], [makeTransaction()])
+        // Re-fetch after sort change (only transactions)
         vi.mocked(axios.get)
-            .mockResolvedValueOnce({ data: [makeAccount()] })
             .mockResolvedValueOnce({ data: paginate([makeTransaction()]) })
 
         render(<MemoryRouter><TransactionsPage /></MemoryRouter>)
