@@ -295,7 +295,7 @@ describe('AnnualView', () => {
         expect(esCells[1].textContent).toBe('200.00')
     })
 
-    it('does not show group sections when only one group exists', async () => {
+    it('does not show a group header when only one group exists', async () => {
         vi.mocked(axios.get).mockResolvedValueOnce({
             data: makeAnnualPlan(2026, {
                 0: [makePlanRow({ group: 'UK' })],
@@ -307,7 +307,31 @@ describe('AnnualView', () => {
         await screen.findByText('Bills')
 
         expect(screen.queryByText(/── UK ──/i)).not.toBeInTheDocument()
-        expect(screen.queryByText(/── UK Expenses Total/)).not.toBeInTheDocument()
+    })
+
+    it('splits expenses and income with subtotals when only one group exists', async () => {
+        // e.g. a future year where only UK has schedules/budgets yet
+        vi.mocked(axios.get).mockResolvedValueOnce({
+            data: makeAnnualPlan(2027, {
+                0: [
+                    makePlanRow({ category_id: 'cat-rent', category_name: 'Rent', planned: '1000.00', group: 'UK' }),
+                    makePlanRow({ category_id: 'cat-salary', category_name: 'Salary', planned: '3000.00', group: 'UK', is_income: true }),
+                ],
+            }),
+        })
+
+        render(<MemoryRouter><AnnualView /></MemoryRouter>)
+        await screen.findByText('Rent')
+
+        const cellsOf = (label: string) => screen.getByText(label).closest('tr')!.querySelectorAll('td')
+        expect(cellsOf('── UK Expenses Total ──')[1].textContent).toBe('1,000.00')
+        expect(cellsOf('── UK Income Total ──')[1].textContent).toBe('3,000.00')
+        // Expenses come before income
+        const rows = [...document.querySelectorAll('tbody tr')].map((tr) => tr.textContent ?? '')
+        const idx = (s: string) => rows.findIndex((t) => t.includes(s))
+        expect(idx('Rent')).toBeLessThan(idx('UK Expenses Total'))
+        expect(idx('UK Expenses Total')).toBeLessThan(idx('Salary'))
+        expect(idx('Salary')).toBeLessThan(idx('UK Income Total'))
     })
 
     // =========================================================================
