@@ -128,7 +128,9 @@ function Layout({ children }: Props) {
                 {menuOpen && (
                     // Capped + scrollable: the nav is sticky, so on a short phone screen
                     // an uncapped menu would run off the bottom with no way to reach it.
-                    <div className="md:hidden border-t border-ocean-700 px-4 py-3 flex flex-col gap-1 max-h-[calc(100vh-4rem)] overflow-y-auto">
+                    // dvh, not vh: mobile 100vh includes the area behind the browser
+                    // toolbar, so the last links could still end up hidden there.
+                    <div className="md:hidden border-t border-ocean-700 px-4 py-3 flex flex-col gap-1 max-h-[calc(100dvh-4rem)] overflow-y-auto">
 
                         {/* Nav links stacked vertically */}
                         <Link to="/dashboard"    className={navClass(['/dashboard', '/plan'])}  onClick={() => setMenuOpen(false)}>Dashboard</Link>
