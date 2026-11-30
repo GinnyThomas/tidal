@@ -12,10 +12,9 @@
 //     use planned amounts (actuals aren't final until the month is over).
 //   - Except before the user's tracking start (plan.tracking_start_date):
 //     those months use planned, since nothing was recorded then.
-//   - Income is decided per parent block (see incomeCategoryIds): if the
-//     parent or any child is is_income, the whole block counts as income —
-//     the same rule the table uses to place rows in the Income section.
-//     Income adds to the balance; everything else subtracts.
+//   - A category is income if it or its parent is is_income (see
+//     incomeCategoryIds) — the same rule the table uses to place rows in the
+//     Income section. Income adds to the balance; everything else subtracts.
 //   - A category's group is the first non-null group it has in any month,
 //     falling back to 'General'.
 
@@ -60,27 +59,20 @@ export function aggregateByCategory(plan: AnnualPlan): Map<string, CategoryYear>
 /**
  * Ids of every category the Annual view treats as income.
  *
- * A parent and its children form one block. The block is income if the
- * parent OR any child has is_income, and then every category in it counts
- * as income. This is the rule the table uses to put a block in the Income
- * section, so the closing balance adds exactly what the table shows as
- * income — a child with its own flag left off (e.g. a second salary under
- * an "Income" parent) can't be shown as income yet subtracted as an expense.
+ * A category is income if it has is_income itself, or its parent does (a
+ * child inherits from an income parent). A sibling's flag never counts: a
+ * "Property" parent with Mortgage and Rent received children must still
+ * subtract the mortgage.
  *
- * A child whose parent isn't in the plan is its own block.
+ * The table uses this same set to put each row in its Expenses or Income
+ * section (a mixed parent heads both halves), so the closing balance adds
+ * exactly what the table shows as income.
  */
 export function incomeCategoryIds(categories: Map<string, CategoryYear>): Set<string> {
-    const blockOf = (id: string, c: CategoryYear) =>
-        c.parentId !== null && categories.has(c.parentId) ? c.parentId : id
-
-    const incomeBlocks = new Set<string>()
-    for (const [id, c] of categories) {
-        if (c.isIncome) incomeBlocks.add(blockOf(id, c))
-    }
-
     const ids = new Set<string>()
     for (const [id, c] of categories) {
-        if (incomeBlocks.has(blockOf(id, c))) ids.add(id)
+        const parent = c.parentId !== null ? categories.get(c.parentId) : undefined
+        if (c.isIncome || parent?.isIncome) ids.add(id)
     }
     return ids
 }

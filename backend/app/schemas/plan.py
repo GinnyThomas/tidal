@@ -23,7 +23,7 @@ from datetime import date as date_
 from decimal import Decimal
 from typing import Optional
 
-from pydantic import BaseModel, Field, field_serializer
+from pydantic import BaseModel, Field, field_serializer, field_validator
 
 from app.schemas.opening_balance import OpeningBalanceResponse
 
@@ -133,6 +133,16 @@ class TrackingStart(BaseModel):
     Body and response of PUT /api/v1/plan/tracking-start.
 
     The day the user started recording every transaction; null clears it.
+    Years outside 2000–2100 are rejected: a half-typed year in a browser
+    date input ("0020-02-01") is still a valid date. The frontend mirrors
+    these bounds (TRACKING_START_MIN/MAX in AnnualView.tsx).
     """
 
     tracking_start_date: date_ | None
+
+    @field_validator("tracking_start_date")
+    @classmethod
+    def _plausible_year(cls, value: date_ | None) -> date_ | None:
+        if value is not None and not (2000 <= value.year <= 2100):
+            raise ValueError("tracking_start_date must be between 2000 and 2100")
+        return value

@@ -646,6 +646,36 @@ describe('AnnualView', () => {
             ))
         })
 
+        it('a half-edited date (browser reports it as empty) does not clear the saved one', async () => {
+            vi.mocked(axios.get).mockResolvedValue({ data: { ...rentRows(), tracking_start_date: '2026-02-01' } })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+            await screen.findByText('Rent')
+
+            const input = screen.getByLabelText(/tracking started/i)
+            // A native date input with one segment cleared has value '' and badInput
+            Object.defineProperty(input, 'validity', { value: { badInput: true }, configurable: true })
+            fireEvent.change(input, { target: { value: '' } })
+            fireEvent.blur(input)
+
+            expect(vi.mocked(axios.put)).not.toHaveBeenCalled()
+            expect(input).toHaveValue('2026-02-01')
+        })
+
+        it('rejects an implausible year instead of saving it', async () => {
+            vi.mocked(axios.get).mockResolvedValue({ data: rentRows() })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+            await screen.findByText('Rent')
+
+            const input = screen.getByLabelText(/tracking started/i)
+            fireEvent.change(input, { target: { value: '0020-02-01' } })
+            fireEvent.blur(input)
+
+            expect(vi.mocked(axios.put)).not.toHaveBeenCalled()
+            expect(screen.getByText(/between 2000 and 2100/i)).toBeInTheDocument()
+        })
+
         it("links an actual amount to that category's transactions for the month", async () => {
             vi.mocked(axios.get).mockResolvedValueOnce({ data: rentRows() })
 
@@ -683,6 +713,58 @@ describe('AnnualView', () => {
         // España only has expenses — no income total
         expect(screen.getByText('── España Expenses Total ──')).toBeInTheDocument()
         expect(screen.queryByText('── España Income Total ──')).not.toBeInTheDocument()
+    })
+
+    it('splits a mixed parent: expense children under Expenses, income children under Income', async () => {
+        // "Property" (not income) has Mortgage (expense) and Rent received (income).
+        // Each child sits in the section matching how the closing balance counts it.
+        const rows = [
+            makePlanRow({ category_id: 'cat-property', category_name: 'Property', planned: '0.00', group: 'UK' }),
+            makePlanRow({ category_id: 'cat-mortgage', category_name: 'Mortgage', parent_category_id: 'cat-property', planned: '900.00', group: 'UK' }),
+            makePlanRow({ category_id: 'cat-rent-in', category_name: 'Rent received', parent_category_id: 'cat-property', planned: '1200.00', group: 'UK', is_income: true }),
+            makePlanRow({ category_id: 'cat-es', category_name: 'Groceries ES', planned: '200.00', group: 'España' }),
+        ]
+        vi.mocked(axios.get).mockResolvedValueOnce({ data: makeAnnualPlan(2026, { 0: rows }) })
+
+        render(<MemoryRouter><AnnualView /></MemoryRouter>)
+        await screen.findByText('Mortgage')
+
+        const totalOf = (label: string) =>
+            screen.getByText(label).closest('tr')!.querySelectorAll('td')[1].textContent
+        expect(totalOf('── UK Expenses Total ──')).toBe('900.00')
+        expect(totalOf('── UK Income Total ──')).toBe('1,200.00')
+        // The parent heads both halves of its block
+        expect(screen.getAllByText('Property')).toHaveLength(2)
+    })
+
+    it('keeps a budget for a month that is over visible even when nothing was spent', async () => {
+        // Today: September 2026. July had a £600 Holiday budget, nothing spent.
+        vi.setSystemTime(new Date('2026-09-15'))
+        vi.mocked(axios.get).mockResolvedValueOnce({
+            data: makeAnnualPlan(2026, {
+                6: [makePlanRow({ category_id: 'cat-holiday', category_name: 'Holiday', planned: '600.00', actual: '0.00' })],
+            }),
+        })
+
+        render(<MemoryRouter><AnnualView /></MemoryRouter>)
+
+        const cells = (await screen.findByText('Holiday')).closest('tr')!.querySelectorAll('td')
+        expect(cells[7].textContent).toBe('—') // July shows the (zero) actual
+    })
+
+    it('row totals that include actuals are plain text, not links to schedules', async () => {
+        vi.setSystemTime(new Date('2026-03-15'))
+        vi.mocked(axios.get).mockResolvedValueOnce({
+            data: makeAnnualPlan(2026, Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i, [
+                makePlanRow({ category_id: 'cat-rent', category_name: 'Rent', planned: '100.00', actual: '80.00' }),
+            ]]))),
+        })
+
+        render(<MemoryRouter><AnnualView /></MemoryRouter>)
+
+        const cells = (await screen.findByText('Rent')).closest('tr')!.querySelectorAll('td')
+        expect(cells[13].textContent).toBe('1,160.00') // 2 × 80 + 10 × 100
+        expect(cells[13].querySelector('a')).toBeNull()
     })
 
     // =========================================================================

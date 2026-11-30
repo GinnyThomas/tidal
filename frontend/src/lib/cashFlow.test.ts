@@ -111,18 +111,16 @@ describe('computeClosingBalances', () => {
         expect(computeClosingBalances(p, 'General', 'General', JUNE_15_2026)[1]).toBe(0)
     })
 
-    it('counts a child as income when a sibling is income, as the table shows it (the "Jons Salary" bug)', () => {
-        // Annual view 2027: an "Income" parent (not itself flagged) with
-        // Ginny Salary flagged as income and Jons Salary not. The table
-        // shows both under Income, so the balance must add both.
+    it("does not count a child as income just because a sibling is income", () => {
+        // "Property" (not flagged) with Mortgage (expense) and Rent received
+        // (income). The mortgage must still be subtracted.
         const p = plan(2027, [
-            row({ category_id: 'income', category_name: 'Income' }),
-            row({ category_id: 'ginny', parent_category_id: 'income', planned: '1575.00', is_income: true }),
-            row({ category_id: 'jon', parent_category_id: 'income', planned: '8000.00', is_income: false }),
-            row({ category_id: 'bills', planned: '9552.91' }),
+            row({ category_id: 'property', category_name: 'Property' }),
+            row({ category_id: 'mortgage', parent_category_id: 'property', planned: '900.00' }),
+            row({ category_id: 'rent-in', parent_category_id: 'property', planned: '1200.00', is_income: true }),
         ])
 
-        expect(computeClosingBalances(p, 'General', null, JUNE_15_2026)[0]).toBeCloseTo(22.09, 2)
+        expect(computeClosingBalances(p, 'General', null, JUNE_15_2026)[0]).toBe(300)
     })
 
     it('counts a child as income when its parent is income', () => {
@@ -136,19 +134,21 @@ describe('computeClosingBalances', () => {
 })
 
 describe('incomeCategoryIds', () => {
-    it('marks a whole parent block as income when the parent or any child is income', () => {
+    it('a category is income if it or its parent is flagged — never because of a sibling', () => {
         const p = plan(2027, [
-            row({ category_id: 'income' }),
-            row({ category_id: 'ginny', parent_category_id: 'income', is_income: true }),
-            row({ category_id: 'jon', parent_category_id: 'income' }),
+            row({ category_id: 'salaries', is_income: true }),
+            row({ category_id: 'bonus', parent_category_id: 'salaries' }),
+            row({ category_id: 'property' }),
+            row({ category_id: 'rent-in', parent_category_id: 'property', is_income: true }),
+            row({ category_id: 'mortgage', parent_category_id: 'property' }),
             row({ category_id: 'transport' }),
             row({ category_id: 'car', parent_category_id: 'transport' }),
         ])
 
-        expect(incomeCategoryIds(aggregateByCategory(p))).toEqual(new Set(['income', 'ginny', 'jon']))
+        expect(incomeCategoryIds(aggregateByCategory(p))).toEqual(new Set(['salaries', 'bonus', 'rent-in']))
     })
 
-    it('treats a child whose parent is missing from the plan as its own block', () => {
+    it('a child whose parent is missing from the plan uses its own flag', () => {
         const p = plan(2027, [
             row({ category_id: 'orphan', parent_category_id: 'not-in-plan', is_income: true }),
             row({ category_id: 'other', parent_category_id: 'also-missing' }),

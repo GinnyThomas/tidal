@@ -8,6 +8,8 @@
 #   PUT /api/v1/plan/tracking-start  {tracking_start_date: date | null} → 200
 #   GET /api/v1/plan/{year}          → includes tracking_start_date
 
+import pytest
+
 
 def _token(test_client, email: str = "user@example.com") -> str:
     test_client.post("/api/v1/auth/register", json={"email": email, "password": "securepassword"})
@@ -66,6 +68,18 @@ def test_set_tracking_start_rejects_invalid_date(test_client) -> None:
 
     response = test_client.put(
         "/api/v1/plan/tracking-start", json={"tracking_start_date": "not-a-date"}, headers=_headers(token),
+    )
+
+    assert response.status_code == 422
+
+
+@pytest.mark.parametrize("bad_date", ["0020-02-01", "1999-12-31", "2101-01-01"])
+def test_set_tracking_start_rejects_implausible_year(test_client, bad_date: str) -> None:
+    # A half-typed year in a date input ("0020-…") is still a valid date
+    token = _token(test_client)
+
+    response = test_client.put(
+        "/api/v1/plan/tracking-start", json={"tracking_start_date": bad_date}, headers=_headers(token),
     )
 
     assert response.status_code == 422
