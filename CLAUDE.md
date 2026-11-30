@@ -183,6 +183,9 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
   ("couldn't save"), `last_synced_at` untouched
 - `providers_for_user(user)` (plain function) holds the `BANKSYNC_OWNER_EMAIL` gate;
   `get_bank_feed_providers()` is just its `Depends` wrapper. Never bypass it
+- "Sync all" (frontend only): calls the per-link sync endpoint for each linked account on an
+  unexpired connection, one at a time (no burst at BankSync's 10/min). Other failures move on;
+  a 429 stops the run and marks the remaining accounts "Not synced: rate limit reached"
 - Sync goes through `services/importer.py` — the SAME code path as CSV import, so
   `external_id` (bank `entry_reference`) + `dedup_hash` stop double imports
 - Sync window: first 90 days; then from last sync minus 7 days (late bookings)

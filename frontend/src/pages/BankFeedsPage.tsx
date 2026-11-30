@@ -16,6 +16,7 @@
 //   3. Link each bank account to a Tidal account of the same currency.
 //   4. "Sync now" imports booked transactions. Dedup is server-side, so
 //      syncing twice, or after a CSV import of the same month, is harmless.
+//      "Sync all" runs Sync now for every linked, unexpired account in turn.
 //
 // Imported rows arrive uncategorised and cleared, like a CSV import.
 
@@ -113,6 +114,7 @@ function BankFeedsPage() {
 
     // Per bank-account messages, keyed by link id.
     const [syncingId, setSyncingId] = useState<string | null>(null)
+    const [syncingAll, setSyncingAll] = useState(false)
     const [messages, setMessages] = useState<Record<string, { text: string, isError: boolean }>>({})
 
     useEffect(() => {
@@ -215,7 +217,9 @@ function BankFeedsPage() {
         }
     }
 
-    const handleSync = async (link: BankAccountLink) => {
+    // Syncs one account and shows the outcome on its row. Returns the HTTP
+    // status of a failure (undefined on success) so Sync all can stop at a 429.
+    const syncOne = async (link: BankAccountLink): Promise<number | undefined> => {
         setSyncingId(link.id)
         try {
             const res = await axios.post(
@@ -234,10 +238,41 @@ function BankFeedsPage() {
                     return { ...a, last_synced_at: now, last_sync_attempt_at: now, last_sync_error: null }
                 }),
             })))
+            return undefined
         } catch (err) {
             setMessage(link.id, errorDetail(err, 'Sync failed. Please try again.'), true)
+            return (err as { response?: { status?: number } })?.response?.status ?? 0
         } finally {
             setSyncingId(null)
+        }
+    }
+
+    const handleSync = (link: BankAccountLink) => { void syncOne(link) }
+
+    // Linked accounts on connections whose consent hasn't expired: exactly
+    // the rows whose Sync now button is enabled.
+    const syncableLinks = connections
+        .filter(c => c.status !== 'expired')
+        .flatMap(c => c.accounts.filter(a => a.account_id))
+
+    // One account at a time, through the same endpoint as Sync now, so each
+    // row gets its own result and BankSync (10 requests/min) isn't sent a
+    // burst. A failure moves on to the next account, except a rate limit:
+    // the rest would fail too, so stop and say so on each of them.
+    const handleSyncAll = async () => {
+        setSyncingAll(true)
+        try {
+            for (const [i, link] of syncableLinks.entries()) {
+                const failedStatus = await syncOne(link)
+                if (failedStatus === 429) {
+                    for (const rest of syncableLinks.slice(i + 1)) {
+                        setMessage(rest.id, 'Not synced: rate limit reached. Try again in a minute.', true)
+                    }
+                    break
+                }
+            }
+        } finally {
+            setSyncingAll(false)
         }
     }
 
@@ -337,6 +372,17 @@ function BankFeedsPage() {
                     <p className="text-slate-400 text-center py-10">No banks connected yet.</p>
                 ) : (
                     <div className="space-y-6">
+                        {syncableLinks.length > 0 && (
+                            <div className="flex justify-end">
+                                <button
+                                    onClick={handleSyncAll}
+                                    disabled={syncingAll || syncingId !== null}
+                                    className="btn-primary cursor-pointer disabled:opacity-60"
+                                >
+                                    {syncingAll ? 'Syncing all…' : `Sync all (${syncableLinks.length})`}
+                                </button>
+                            </div>
+                        )}
                         {connections.map(connection => {
                             const expired = connection.status === 'expired'
                             const provider = flowOf(connection.provider)
@@ -401,7 +447,7 @@ function BankFeedsPage() {
                                                     </div>
                                                     <button
                                                         onClick={() => handleSync(link)}
-                                                        disabled={!link.account_id || expired || syncingId === link.id}
+                                                        disabled={!link.account_id || expired || syncingId === link.id || syncingAll}
                                                         className="btn-primary cursor-pointer disabled:opacity-60"
                                                     >
                                                         {syncingId === link.id ? 'Syncing…' : 'Sync now'}
