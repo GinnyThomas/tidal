@@ -211,7 +211,15 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 **Cash Flow (Annual View):**
 - Opening balance per group per year (editable inline)
 - Closing balance = opening + income - expenses rolling monthly
-- Income determined by `is_income` flag on Category
+- Income decided per parent block: if the parent or ANY child is `is_income`, the whole
+  block counts as income (`incomeCategoryIds()` in `lib/cashFlow.ts`, used by both the
+  table's Income section and the closing balance, so they can't disagree)
+- Months that are over show **actuals** in the rows (header marked "actual", cells link to
+  that month's transactions); current/future months show planned. Same figures the
+  closing balance counts (`withActualsForPastMonths()` / `showsActuals()`)
+- "Tracking started" date (`users.tracking_start_date`, `PUT /plan/tracking-start`,
+  returned on `GET /plan/{year}`): months before it stay planned instead of looking
+  like months with no spending. A mid-month start counts that whole month as tracked
 - Expenses/Income shown in separate sub-sections within each group
 - Default: cash flow ON
 

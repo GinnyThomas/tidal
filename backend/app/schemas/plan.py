@@ -19,6 +19,7 @@
 #   because we build these objects manually in the service layer.
 
 import uuid
+from datetime import date as date_
 from decimal import Decimal
 from typing import Optional
 
@@ -117,8 +118,21 @@ class AnnualPlan(BaseModel):
     year              — the calendar year.
     months            — one MonthlyPlan per month, January through December.
     opening_balances  — group opening balances for the year (for cash flow view).
+    tracking_start_date — the user's tracking start (see TrackingStart); months
+                        before it show planned amounts in the Annual view.
     """
 
     year: int
     months: list[MonthlyPlan]
     opening_balances: list[OpeningBalanceResponse] = Field(default_factory=list)
+    tracking_start_date: date_ | None = None
+
+
+class TrackingStart(BaseModel):
+    """
+    Body and response of PUT /api/v1/plan/tracking-start.
+
+    The day the user started recording every transaction; null clears it.
+    """
+
+    tracking_start_date: date_ | None

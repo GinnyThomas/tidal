@@ -5,6 +5,7 @@
 # Endpoints:
 #   GET /api/v1/plan/{year}/{month}?group= → MonthlyPlan (200)
 #   GET /api/v1/plan/{year}?group=         → AnnualPlan  (200)
+#   PUT /api/v1/plan/tracking-start        → TrackingStart (200)
 #
 # The optional ?group= query param filters budgets by their group field.
 # Schedules and transactions are NOT filtered — only budget contributions
@@ -20,7 +21,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.opening_balance import GroupOpeningBalance
 from app.models.user import User
-from app.schemas.plan import AnnualPlan, MonthlyPlan
+from app.schemas.plan import AnnualPlan, MonthlyPlan, TrackingStart
 from app.services.auth import get_current_user
 from app.services.plan import get_monthly_plan
 
@@ -89,4 +90,27 @@ def get_annual_plan(
         balances_query = balances_query.filter(GroupOpeningBalance.group == group)
     balances = balances_query.all()
 
-    return AnnualPlan(year=year, months=months, opening_balances=balances)
+    return AnnualPlan(
+        year=year,
+        months=months,
+        opening_balances=balances,
+        tracking_start_date=current_user.tracking_start_date,
+    )
+
+
+@router.put(
+    "/tracking-start",
+    response_model=TrackingStart,
+)
+def set_tracking_start(
+    body: TrackingStart,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> TrackingStart:
+    """
+    Sets (or, with null, clears) the day the user started recording every
+    transaction. The Annual view shows planned amounts for months before it.
+    """
+    current_user.tracking_start_date = body.tracking_start_date
+    db.commit()
+    return TrackingStart(tracking_start_date=current_user.tracking_start_date)

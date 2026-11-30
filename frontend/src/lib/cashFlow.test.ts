@@ -4,7 +4,13 @@
 // extracted so the previous year's closing can be computed for carry-forward.
 
 import { describe, expect, it } from 'vitest'
-import { aggregateByCategory, computeClosingBalances, incomeCategoryIds } from './cashFlow'
+import {
+    aggregateByCategory,
+    computeClosingBalances,
+    incomeCategoryIds,
+    showsActuals,
+    withActualsForPastMonths,
+} from './cashFlow'
 import type { AnnualPlan } from './planTypes'
 
 type Row = AnnualPlan['months'][number]['rows'][number]
@@ -149,5 +155,74 @@ describe('incomeCategoryIds', () => {
         ])
 
         expect(incomeCategoryIds(aggregateByCategory(p))).toEqual(new Set(['orphan']))
+    })
+})
+
+describe('withActualsForPastMonths', () => {
+    const shown = (year: number) => {
+        const p = plan(year, [row({ planned: '100.00', actual: '40.00' })])
+        return withActualsForPastMonths(aggregateByCategory(p), year, JUNE_15_2026).get('cat-001')!.amounts
+    }
+
+    it('shows actuals before the current month and planned from it on', () => {
+        expect(shown(2026)).toEqual([...Array(5).fill('40.00'), ...Array(7).fill('100.00')])
+    })
+
+    it('shows actuals for every month of a past year', () => {
+        expect(shown(2025)).toEqual(Array(12).fill('40.00'))
+    })
+
+    it('shows planned for every month of a future year', () => {
+        expect(shown(2027)).toEqual(Array(12).fill('100.00'))
+    })
+
+    it('leaves planned and actual figures untouched for the closing balance', () => {
+        const p = plan(2026, [row({ planned: '100.00', actual: '40.00' })])
+        const categories = aggregateByCategory(p)
+        const shownCategories = withActualsForPastMonths(categories, 2026, JUNE_15_2026)
+
+        expect(computeClosingBalances(p, 'General', null, JUNE_15_2026, shownCategories))
+            .toEqual(computeClosingBalances(p, 'General', null, JUNE_15_2026, categories))
+        expect(categories.get('cat-001')!.amounts[0]).toBe('100.00')
+    })
+})
+
+describe('tracking start date', () => {
+    // Today: 15 June 2026. Tracking started 1 April 2026, so Jan–Mar have no
+    // real actuals: they use planned even though they're over.
+    const tracked = () => {
+        const p = plan(2026, [row({ planned: '100.00', actual: '40.00' })])
+        p.tracking_start_date = '2026-04-01'
+        return p
+    }
+
+    it('closing balance uses planned before the tracking start month, actuals from it', () => {
+        const closing = computeClosingBalances(tracked(), 'General', null, JUNE_15_2026)
+
+        expect(closing[2]).toBe(-300)          // Jan–Mar planned: 3 × 100
+        expect(closing[4]).toBe(-380)          // Apr–May actual: 2 × 40
+        expect(closing[11]).toBe(-380 - 700)   // Jun–Dec planned (current/future)
+    })
+
+    it('shown amounts follow the same rule', () => {
+        const p = tracked()
+
+        expect(withActualsForPastMonths(aggregateByCategory(p), 2026, JUNE_15_2026, p.tracking_start_date)
+            .get('cat-001')!.amounts)
+            .toEqual(['100.00', '100.00', '100.00', '40.00', '40.00', ...Array(7).fill('100.00')])
+    })
+
+    it('a start partway through a month counts that whole month as tracked', () => {
+        expect(showsActuals(2026, 3, JUNE_15_2026, '2026-04-15')).toBe(true)  // April
+        expect(showsActuals(2026, 2, JUNE_15_2026, '2026-04-15')).toBe(false) // March
+    })
+
+    it('a whole year before the tracking start uses planned', () => {
+        expect(showsActuals(2025, 11, JUNE_15_2026, '2026-04-01')).toBe(false)
+    })
+
+    it('without a tracking start, every month that is over shows actuals', () => {
+        expect(showsActuals(2026, 0, JUNE_15_2026, null)).toBe(true)
+        expect(showsActuals(2026, 5, JUNE_15_2026, null)).toBe(false) // current month
     })
 })

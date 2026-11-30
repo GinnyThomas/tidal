@@ -8,8 +8,10 @@
 // Closing Balance row shows.
 //
 // Rules:
-//   - Past months use actual amounts; the current and future months use
-//     planned amounts (actuals aren't final until the month is over).
+//   - Months that are over use actual amounts; the current and future months
+//     use planned amounts (actuals aren't final until the month is over).
+//   - Except before the user's tracking start (plan.tracking_start_date):
+//     those months use planned, since nothing was recorded then.
 //   - Income is decided per parent block (see incomeCategoryIds): if the
 //     parent or any child is is_income, the whole block counts as income —
 //     the same rule the table uses to place rows in the Income section.
@@ -92,6 +94,52 @@ export function incomeCategoryIds(categories: Map<string, CategoryYear>): Set<st
  * @param today         injectable clock, for deciding which months are past
  * @param categories    pass an existing aggregateByCategory(plan) to reuse it
  */
+/**
+ * Whether a month (index 0 = January) of `year` uses actual amounts: it is
+ * over, and not before the month the user started tracking in.
+ *
+ * @param trackingStart  YYYY-MM-DD, or null for no cut-off. A start partway
+ *                       through a month counts that whole month as tracked.
+ */
+export function showsActuals(
+    year: number,
+    monthIdx: number,
+    today: Date = new Date(),
+    trackingStart: string | null = null,
+): boolean {
+    const isOver = year < today.getFullYear() ||
+        (year === today.getFullYear() && monthIdx < today.getMonth())
+    if (!isOver) return false
+    if (!trackingStart) return true
+    // Parse the parts rather than new Date(str), which reads it as UTC
+    const [startYear, startMonth] = trackingStart.split('-').map(Number)
+    return year * 12 + monthIdx >= startYear * 12 + (startMonth - 1)
+}
+
+/**
+ * The amounts the Annual view shows: actuals for months that are over
+ * (see showsActuals), planned otherwise — the same figures the closing
+ * balance counts, so the rows, totals and balance add up on screen.
+ *
+ * Returns copies with `amounts` replaced; `actuals` (and the input) are
+ * untouched, so computeClosingBalances gives the same result for either map.
+ */
+export function withActualsForPastMonths(
+    categories: Map<string, CategoryYear>,
+    year: number,
+    today: Date = new Date(),
+    trackingStart: string | null = null,
+): Map<string, CategoryYear> {
+    const shown = new Map<string, CategoryYear>()
+    for (const [id, c] of categories) {
+        shown.set(id, {
+            ...c,
+            amounts: c.amounts.map((planned, i) => (showsActuals(year, i, today, trackingStart) ? c.actuals[i] : planned)),
+        })
+    }
+    return shown
+}
+
 export function computeClosingBalances(
     plan: AnnualPlan,
     openingGroup: string,
@@ -99,10 +147,6 @@ export function computeClosingBalances(
     today: Date = new Date(),
     categories: Map<string, CategoryYear> = aggregateByCategory(plan),
 ): number[] {
-    const isPastMonth = (monthIdx: number) =>
-        plan.year < today.getFullYear() ||
-        (plan.year === today.getFullYear() && monthIdx < today.getMonth())
-
     const incomeIds = incomeCategoryIds(categories)
     const counted = [...categories.entries()]
         .filter(([, c]) => rowsGroup === null || (c.group ?? 'General') === rowsGroup)
@@ -110,10 +154,12 @@ export function computeClosingBalances(
 
     const ob = plan.opening_balances?.find((b) => b.group === openingGroup)
     let running = ob ? parseFloat(ob.opening_balance) : 0
+    const useActual = Array.from({ length: 12 }, (_, i) =>
+        showsActuals(plan.year, i, today, plan.tracking_start_date ?? null))
     const closing: number[] = []
     for (let i = 0; i < 12; i++) {
         for (const c of counted) {
-            const amount = parseFloat(isPastMonth(i) ? c.actuals[i] : c.amounts[i])
+            const amount = parseFloat(useActual[i] ? c.actuals[i] : c.amounts[i])
             running += c.isIncome ? amount : -amount
         }
         closing.push(running)
