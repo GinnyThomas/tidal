@@ -26,6 +26,7 @@ import { useLocation } from 'react-router-dom'
 import Layout from '../components/Layout'
 import { getApiBaseUrl } from '../lib/api'
 import { annualPlanCache } from '../lib/annualPlanCache'
+import { wait } from '../lib/wait'
 
 type BankAccountLink = {
     id: string
@@ -73,6 +74,10 @@ type SyncResult = {
     skipped_duplicates: number
 }
 
+// Gap between the end of one of Sync all's syncs and the start of the next for
+// the same provider, where the provider rate-limits. BankSync allows 10 requests/min; 7s matches the daily job.
+const SYNC_ALL_GAP_MS: Record<string, number> = { banksync: 7000 }
+
 const COUNTRIES = [
     { code: 'GB', label: 'United Kingdom' },
     { code: 'ES', label: 'España' },
@@ -113,8 +118,9 @@ function BankFeedsPage() {
     const [refreshError, setRefreshError] = useState<string | null>(null)
 
     // Per bank-account messages, keyed by link id.
-    const [syncingId, setSyncingId] = useState<string | null>(null)
-    const [syncingAll, setSyncingAll] = useState(false)
+    // Every sync in flight: Sync now on several rows can overlap.
+    const [syncingIds, setSyncingIds] = useState<ReadonlySet<string>>(new Set())
+    const [syncingAll, setSyncingAll] = useState<{ done: number, total: number } | null>(null)
     const [messages, setMessages] = useState<Record<string, { text: string, isError: boolean }>>({})
 
     useEffect(() => {
@@ -220,7 +226,7 @@ function BankFeedsPage() {
     // Syncs one account and shows the outcome on its row. Returns the HTTP
     // status of a failure (undefined on success) so Sync all can stop at a 429.
     const syncOne = async (link: BankAccountLink): Promise<number | undefined> => {
-        setSyncingId(link.id)
+        setSyncingIds(prev => new Set(prev).add(link.id))
         try {
             const res = await axios.post(
                 `${getApiBaseUrl()}/api/v1/bank-feeds/links/${link.id}/sync`,
@@ -243,7 +249,11 @@ function BankFeedsPage() {
             setMessage(link.id, errorDetail(err, 'Sync failed. Please try again.'), true)
             return (err as { response?: { status?: number } })?.response?.status ?? 0
         } finally {
-            setSyncingId(null)
+            setSyncingIds(prev => {
+                const next = new Set(prev)
+                next.delete(link.id)
+                return next
+            })
         }
     }
 
@@ -253,28 +263,38 @@ function BankFeedsPage() {
     // the rows whose Sync now button is enabled.
     const syncableLinks = connections
         .filter(c => c.status !== 'expired')
-        .flatMap(c => c.accounts.filter(a => a.account_id))
+        .flatMap(c => c.accounts.filter(a => a.account_id).map(link => ({ link, provider: c.provider })))
 
     // One account at a time, through the same endpoint as Sync now, so each
-    // row gets its own result and BankSync (10 requests/min) isn't sent a
-    // burst. A failure moves on to the next account, except a rate limit:
-    // the rest would fail too, so stop and say so on each of them.
+    // row gets its own result. A rate-limited provider's syncs are spaced
+    // SYNC_ALL_GAP_MS apart. A failure moves on to the next account, except
+    // a rate limit (429): that provider's remaining accounts would fail too,
+    // so they're skipped and say so; other providers carry on. Linking,
+    // refreshing and removing are disabled meanwhile, so the list stays valid.
     const handleSyncAll = async () => {
-        setSyncingAll(true)
+        const total = syncableLinks.length
+        const synced = new Set<string>()  // providers synced at least once this run
+        const rateLimited = new Set<string>()
+        setSyncingAll({ done: 0, total })
         try {
-            for (const [i, link] of syncableLinks.entries()) {
-                const failedStatus = await syncOne(link)
-                if (failedStatus === 429) {
-                    for (const rest of syncableLinks.slice(i + 1)) {
-                        setMessage(rest.id, 'Not synced: rate limit reached. Try again in a minute.', true)
-                    }
-                    break
+            for (const [i, { link, provider }] of syncableLinks.entries()) {
+                if (rateLimited.has(provider)) {
+                    setMessage(link.id, 'Not synced: rate limit reached. Try again in a minute.', true)
+                } else {
+                    // A full gap after the previous sync ends: one sync can be several pages.
+                    const gap = SYNC_ALL_GAP_MS[provider]
+                    if (gap && synced.has(provider)) await wait(gap)
+                    synced.add(provider)
+                    if (await syncOne(link) === 429) rateLimited.add(provider)
                 }
+                setSyncingAll({ done: i + 1, total })
             }
         } finally {
-            setSyncingAll(false)
+            setSyncingAll(null)
         }
     }
+
+    const syncing = syncingAll !== null || syncingIds.size > 0
 
     const handleRemove = async (connection: BankConnection) => {
         if (!window.confirm(`Remove ${connection.institution_name}? Transactions already imported are kept.`)) return
@@ -317,7 +337,7 @@ function BankFeedsPage() {
                         </p>
                         <button
                             onClick={() => handleRefresh(provider)}
-                            disabled={refreshingName !== null}
+                            disabled={refreshingName !== null || syncingAll !== null}
                             className="btn-primary cursor-pointer disabled:opacity-60"
                         >
                             {refreshingName === provider.name ? 'Refreshing…' : `Refresh from ${provider.display_name}`}
@@ -376,10 +396,12 @@ function BankFeedsPage() {
                             <div className="flex justify-end">
                                 <button
                                     onClick={handleSyncAll}
-                                    disabled={syncingAll || syncingId !== null}
+                                    disabled={syncing || refreshingName !== null}
                                     className="btn-primary cursor-pointer disabled:opacity-60"
                                 >
-                                    {syncingAll ? 'Syncing all…' : `Sync all (${syncableLinks.length})`}
+                                    {syncingAll
+                                        ? `Syncing all (${syncingAll.done} of ${syncingAll.total})…`
+                                        : `Sync all (${syncableLinks.length})`}
                                 </button>
                             </div>
                         )}
@@ -402,7 +424,11 @@ function BankFeedsPage() {
                                         </div>
                                         {/* A refresh would bring a pre-connected bank straight back. */}
                                         {!preConnected && (
-                                            <button onClick={() => handleRemove(connection)} className="btn-secondary cursor-pointer">
+                                            <button
+                                                onClick={() => handleRemove(connection)}
+                                                disabled={syncingAll !== null}
+                                                className="btn-secondary cursor-pointer disabled:opacity-60"
+                                            >
                                                 Remove
                                             </button>
                                         )}
@@ -440,6 +466,7 @@ function BankFeedsPage() {
                                                             className="input-base"
                                                             value={link.account_id ?? ''}
                                                             onChange={e => handleLink(link, e.target.value)}
+                                                            disabled={syncingAll !== null}
                                                         >
                                                             <option value="">— Not linked —</option>
                                                             {options.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
@@ -447,10 +474,10 @@ function BankFeedsPage() {
                                                     </div>
                                                     <button
                                                         onClick={() => handleSync(link)}
-                                                        disabled={!link.account_id || expired || syncingId === link.id || syncingAll}
+                                                        disabled={!link.account_id || expired || syncingIds.has(link.id) || syncingAll !== null}
                                                         className="btn-primary cursor-pointer disabled:opacity-60"
                                                     >
-                                                        {syncingId === link.id ? 'Syncing…' : 'Sync now'}
+                                                        {syncingIds.has(link.id) ? 'Syncing…' : 'Sync now'}
                                                     </button>
                                                 </li>
                                             )
