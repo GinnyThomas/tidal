@@ -1104,6 +1104,42 @@ describe('AnnualView', () => {
             )
         })
 
+        it("when only one group has rows, carries forward only that group's money", async () => {
+            // 2027 has only UK planned so far, so the table is one flat UK section —
+            // but 2026 also had España spending, which must not land in UK's opening
+            vi.useFakeTimers({ toFake: ['Date'] })
+            vi.setSystemTime(new Date('2027-01-10'))
+            const ukRent = () => makePlanRow({ category_id: 'uk', category_name: 'Rent', planned: '100.00', actual: '100.00', group: 'UK' })
+            const prevRows: Record<number, ReturnType<typeof makePlanRow>[]> = {}
+            for (let i = 0; i < 12; i++) {
+                prevRows[i] = [
+                    ukRent(),
+                    makePlanRow({ category_id: 'es', category_name: 'Mercado', planned: '50.00', actual: '50.00', group: 'España' }),
+                ]
+            }
+            vi.mocked(axios.get).mockImplementation((url: string) =>
+                Promise.resolve({
+                    data: url.endsWith('/2026')
+                        ? makeAnnualPlan(2026, prevRows, [
+                            { id: 'ob-uk-26', group: 'UK', year: 2026, opening_balance: '5000.00', currency: 'GBP' },
+                        ])
+                        : makeAnnualPlan(2027, { 0: [ukRent()] }),
+                }),
+            )
+            vi.mocked(axios.post).mockResolvedValue({ data: {} })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+
+            await userEvent.click(await screen.findByRole('button', { name: 'Use 2026 closing' }))
+
+            // 5,000 − 12 × 100 rent; España's 600 stays out
+            expect(axios.post).toHaveBeenCalledWith(
+                `${getApiBaseUrl()}/api/v1/opening-balances`,
+                { group: 'UK', year: 2027, opening_balance: '3800.00', currency: 'GBP' },
+                expect.anything(),
+            )
+        })
+
         it('shows an error if the carry-forward fails', async () => {
             vi.useFakeTimers({ toFake: ['Date'] })
             vi.setSystemTime(new Date('2027-01-10'))

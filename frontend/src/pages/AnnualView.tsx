@@ -817,6 +817,11 @@ function AnnualView() {
                                         const flatClosing = annualPlan
                                             ? computeClosingBalances(annualPlan, flatGroup, flatRowsGroup, today, catMap)
                                             : Array<number>(12).fill(0)
+                                        // Carrying last year's closing forward counts only this
+                                        // group's money: last year may have had other groups
+                                        // that this year (so far) hasn't, and their spending
+                                        // isn't this group's. No rows at all: count everything.
+                                        const flatCarryRowsGroup = filterGroup || annualGroupSections[0]?.group || null
 
                                         return (
                                             <>
@@ -825,7 +830,7 @@ function AnnualView() {
                                                     <tr className="bg-ocean-900/40 border-b border-ocean-700/30">
                                                         <td className="px-4 py-2 text-slate-400 text-sm italic sticky left-0 z-[5] bg-ocean-900">Opening Balance</td>
                                                         <td colSpan={12} className="px-3 py-2 text-right text-sm">
-                                                            {renderOBCell(flatGroup, flatRowsGroup)}
+                                                            {renderOBCell(flatGroup, flatCarryRowsGroup)}
                                                         </td>
                                                         <td className="px-4 py-2"></td>
                                                     </tr>
