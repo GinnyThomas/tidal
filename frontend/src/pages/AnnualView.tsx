@@ -1,7 +1,8 @@
 // pages/AnnualView.tsx
 //
-// Purpose: Annual budget view — spreadsheet-style table showing planned amounts
-//          for every active category across all 12 months of a year.
+// Purpose: Annual budget view — spreadsheet-style table showing, for every
+//          active category across all 12 months of a year, actual amounts
+//          for months that are over and planned amounts from this month on.
 //          Wrapped in Layout for navigation.
 //
 // How data flows:
@@ -15,7 +16,14 @@
 //   Footer row : Total | <monthly total per col> | <grand total>
 //
 // Display rules:
-//   - Only show categories with at least one non-zero planned amount in the year.
+//   - Months that are over show actual (cleared/reconciled) amounts, marked
+//     "actual" in the header and linking to that month's transactions; the
+//     current and future months show planned amounts. These are exactly the
+//     figures the closing balance counts, so the rows add up to it.
+//   - Except months before the user's "Tracking started" date (saved via
+//     PUT /plan/tracking-start): nothing was recorded then, so they stay
+//     planned instead of looking like months where nothing was spent.
+//   - Only show categories with at least one non-zero shown amount in the year.
 //     Zero-activity categories are filtered out to keep the table readable.
 //   - Child categories are indented (pl-8) with a teal-500 left border.
 //   - Zero amounts show as "—" rather than "0.00" to reduce visual noise.
@@ -45,7 +53,14 @@ import { fmtCurrency, fmtAmount } from '../lib/formatting'
 import { GROUP_ORDER } from '../lib/budgetGroups'
 import { getApiBaseUrl } from '../lib/api'
 import { buildCsvContent, downloadCsv } from '../lib/csvExport'
-import { aggregateByCategory, computeClosingBalances, type CategoryYear } from '../lib/cashFlow'
+import {
+    aggregateByCategory,
+    computeClosingBalances,
+    incomeCategoryIds,
+    showsActuals,
+    withActualsForPastMonths,
+    type CategoryYear,
+} from '../lib/cashFlow'
 import type { AnnualPlan } from '../lib/planTypes'
 
 // --- Display helpers ---
@@ -66,6 +81,26 @@ function fmtPlanned(amount: string, categoryId?: string): React.ReactNode {
         : '/schedules'
     return <Link to={to} className="hover:underline">{fmtCurrency(n)}</Link>
 }
+
+// Non-zero actual amounts (months that are over) link to that category's
+// transactions for the month, so an odd figure can be traced to what made it.
+function fmtActual(amount: string, categoryId: string, year: number, monthIdx: number): React.ReactNode {
+    const n = parseFloat(amount)
+    if (n === 0) return '—'
+    const mm = String(monthIdx + 1).padStart(2, '0')
+    const lastDay = new Date(year, monthIdx + 1, 0).getDate()
+    const params = new URLSearchParams({
+        category_id: categoryId,
+        date_from: `${year}-${mm}-01`,
+        date_to: `${year}-${mm}-${String(lastDay).padStart(2, '0')}`,
+    })
+    return <Link to={`/transactions?${params.toString()}`} className="hover:underline">{fmtCurrency(n)}</Link>
+}
+
+// Bounds for the "Tracking started" date (ISO strings compare correctly).
+// Mirrors the backend's TrackingStart validation.
+const TRACKING_START_MIN = '2000-01-01'
+const TRACKING_START_MAX = '2100-12-31'
 
 // Sum an array of decimal strings, return a 2-decimal-place string.
 function sumAmounts(amounts: string[]): string {
@@ -148,6 +183,45 @@ function AnnualView() {
             setError('Could not load annual plan. Please try again.')
         } finally {
             setLoading(false)
+        }
+    }
+
+    // Save (or, with null, clear) the tracking start date, then reload: it
+    // changes which months show actuals in every year.
+    //
+    // The input keeps a draft while it has focus and saves on blur / Enter:
+    // a date input fires change mid-typing (typing the year "2026" passes
+    // through 0002, 0020, 0202), so saving on every change would store
+    // bogus dates.
+    //
+    // Two more guards on blur:
+    //   - A date with one segment cleared reports value '' (with
+    //     validity.badInput set), exactly like a deliberately cleared field.
+    //     Only a truly empty field clears the date; a half-edited one reverts.
+    //   - A half-typed year (0020-…) is a valid date to the browser, so years
+    //     outside TRACKING_START_MIN/MAX are rejected (the backend checks too).
+    const [trackingError, setTrackingError] = useState<string | null>(null)
+    const [trackingDraft, setTrackingDraft] = useState<string | null>(null)
+    const commitTrackingDraft = async (input: HTMLInputElement) => {
+        const draft = trackingDraft
+        setTrackingDraft(null)
+        if (draft === null || draft === (annualPlan?.tracking_start_date ?? '')) return
+        if (draft === '' && input.validity?.badInput) return
+        if (draft !== '' && (draft < TRACKING_START_MIN || draft > TRACKING_START_MAX)) {
+            setTrackingError('Enter a date between 2000 and 2100.')
+            return
+        }
+        await saveTrackingStart(draft || null)
+    }
+    const saveTrackingStart = async (value: string | null) => {
+        try {
+            const token = localStorage.getItem('access_token')
+            await axios.put(`${getApiBaseUrl()}/api/v1/plan/tracking-start`,
+                { tracking_start_date: value }, { headers: { Authorization: `Bearer ${token}` } })
+            setTrackingError(null)
+            await reloadPlan()
+        } catch {
+            setTrackingError('Could not save. Try again.')
         }
     }
 
@@ -301,14 +375,33 @@ function AnnualView() {
     // catMap: category_id → { name, parentId, group, isIncome, amounts[12], actuals[12] }
     // amounts[i] = planned amount for month i+1 (amounts[0] = January).
     //
-    // Category rows in the table display planned amounts only. Cash flow
-    // (actuals for past months, planned for current/future) is computed by
-    // computeClosingBalances from this same aggregation, so the two can't drift.
+    // amounts[] is then swapped to what the table shows: actuals for months
+    // that are over, planned from this month on (withActualsForPastMonths).
+    // Cash flow is computed by computeClosingBalances from this same map with
+    // the same rule, so the rows, totals and closing balance can't drift.
     type CatData = CategoryYear
-    const catMap = annualPlan ? aggregateByCategory(annualPlan) : new Map<string, CatData>()
+    const today = new Date()
+    const trackingStart = annualPlan?.tracking_start_date ?? null
+    const plannedMap = annualPlan ? aggregateByCategory(annualPlan) : new Map<string, CatData>()
+    const catMap = annualPlan
+        ? withActualsForPastMonths(plannedMap, annualPlan.year, today, trackingStart)
+        : new Map<string, CatData>()
+    const isPast = (monthIdx: number) => showsActuals(year, monthIdx, today, trackingStart)
+    // Category cell: actual (linked to transactions) for past months, else planned
+    const fmtCell = (amount: string, categoryId: string, monthIdx: number) =>
+        isPast(monthIdx) ? fmtActual(amount, categoryId, year, monthIdx) : fmtPlanned(amount, categoryId)
+    // Row total: links to schedules only while it's purely planned. Once any
+    // month shows actuals it mixes the two, and no single page explains it.
+    const anyActualMonth = MONTH_ABBR.some((_, i) => isPast(i))
+    const fmtRowTotal = (total: string, categoryId: string) =>
+        !anyActualMonth ? fmtPlanned(total, categoryId)
+            : parseFloat(total) === 0 ? '—' : fmtCurrency(parseFloat(total))
+    const incomeIds = incomeCategoryIds(catMap)
 
-    // Filter to categories that have at least one non-zero planned amount.
-    // Categories with zero planned in every month add visual noise without value.
+    // Filter to categories that have at least one non-zero shown OR planned
+    // amount. Checking planned too keeps a budget that went unspent in a month
+    // that's over (its shown actual is 0) — under-spend is worth seeing.
+    // Categories with nothing in any month add visual noise without value.
     //
     // Exception: also keep parent categories of any non-zero category, even
     // when the parent itself has zero amounts. Without this, a parent like
@@ -316,12 +409,13 @@ function AnnualView() {
     // and its children would render as orphan top-level rows instead of
     // nesting under the parent header. The backend sends synthetic parent
     // entries for exactly this purpose (plan.py Step 7b).
-    const activeCats = [...catMap.entries()].filter(([id, d]) => {
-        const hasOwnAmounts = d.amounts.some((a) => parseFloat(a) !== 0)
+    const hasAmounts = (id: string) =>
+        [catMap.get(id)!, plannedMap.get(id)!].some((d) => d.amounts.some((a) => parseFloat(a) !== 0))
+    const activeCats = [...catMap.entries()].filter(([id]) => {
         const hasActiveChildren = [...catMap.entries()].some(
-            ([, cd]) => cd.parentId === id && cd.amounts.some((a) => parseFloat(a) !== 0)
+            ([childId, cd]) => cd.parentId === id && hasAmounts(childId)
         )
-        return hasOwnAmounts || hasActiveChildren
+        return hasAmounts(id) || hasActiveChildren
     })
 
     // --- Build display order: parents first, children indented below them ---
@@ -399,7 +493,7 @@ function AnnualView() {
     // When group sections are active, the CSV mirrors the displayed grouping
     // (group header → entries → subtotals per group). Otherwise, flat order.
     const exportCsv = () => {
-        const header = ['Category', ...MONTH_ABBR, 'Total']
+        const header = ['Category', ...MONTH_ABBR.map((m, i) => (isPast(i) ? `${m} (actual)` : m)), 'Total']
         const csvRows: string[][] = []
 
         const addEntry = ({ parent: [, parentData], children }: { parent: [string, CatData]; children: [string, CatData][] }) => {
@@ -460,6 +554,22 @@ function AnnualView() {
                         Show cash flow
                     </label>
                     <div>
+                        <label htmlFor="trackingStart" className="label-base">Tracking started</label>
+                        <input
+                            id="trackingStart"
+                            type="date"
+                            value={trackingDraft ?? annualPlan?.tracking_start_date ?? ''}
+                            onChange={(e) => setTrackingDraft(e.target.value)}
+                            onBlur={(e) => commitTrackingDraft(e.currentTarget)}
+                            min={TRACKING_START_MIN}
+                            max={TRACKING_START_MAX}
+                            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur() }}
+                            className="input-base"
+                            title="The day you started recording every transaction. Months before it show planned amounts."
+                        />
+                        {trackingError && <p className="text-danger text-xs mt-1">{trackingError}</p>}
+                    </div>
+                    <div>
                         <label htmlFor="filterGroup" className="label-base">Budget group</label>
                         <select
                             id="filterGroup"
@@ -513,8 +623,13 @@ function AnnualView() {
                             <thead className="sticky top-0 z-10 bg-ocean-950">
                                 <tr className="border-b border-ocean-700 bg-ocean-950">
                                     <th className="text-left px-4 py-3 text-slate-400 font-medium sticky left-0 z-20 bg-ocean-950">Category</th>
-                                    {MONTH_ABBR.map((m) => (
-                                        <th key={m} className="text-right px-3 py-3 text-sky-400 font-medium">{m}</th>
+                                    {MONTH_ABBR.map((m, i) => (
+                                        <th key={m} className="text-right px-3 py-3 text-sky-400 font-medium">
+                                            {m}
+                                            {isPast(i) && (
+                                                <span className="block text-[10px] font-normal uppercase tracking-wide text-slate-500">actual</span>
+                                            )}
+                                        </th>
                                     ))}
                                     <th className="text-right px-4 py-3 text-teal-400 font-medium">Total</th>
                                 </tr>
@@ -525,7 +640,7 @@ function AnnualView() {
                                         // Cash flow: opening balance → closing balance per month,
                                         // counting only this group's categories (see lib/cashFlow.ts)
                                         const closingBalances = annualPlan
-                                            ? computeClosingBalances(annualPlan, sectionGroup, sectionGroup, undefined, catMap)
+                                            ? computeClosingBalances(annualPlan, sectionGroup, sectionGroup, today, catMap)
                                             : Array<number>(12).fill(0)
 
                                         return (
@@ -548,16 +663,37 @@ function AnnualView() {
                                                     </tr>
                                                 )}
                                                 {/* Expense rows first, then income rows.
-                                                    An entry counts as "income" if the parent is income
-                                                    OR any of its children are income — this keeps a
-                                                    mixed parent (e.g. "Income" parent with "Salary"
-                                                    child) in the income section rather than splitting
-                                                    it across both. */}
+                                                    incomeCategoryIds() decides per row (own flag, or
+                                                    an income parent's) — the same rule the closing
+                                                    balance uses, so it adds exactly what's shown as
+                                                    income. A mixed parent (e.g. "Property" with
+                                                    Mortgage and Rent received) heads both halves: its
+                                                    own amounts appear in its own section, and it's an
+                                                    empty heading row in the other. */}
                                                 {(() => {
-                                                    const isIncomeEntry = ({ parent: [, d], children }: { parent: AnnualEntry; children: AnnualEntry[] }) =>
-                                                        d.isIncome || children.some(([, cd]) => cd.isIncome)
-                                                    const expenseEntries = entries.filter(e => !isIncomeEntry(e))
-                                                    const incomeEntries = entries.filter(isIncomeEntry)
+                                                    type Entry = { parent: AnnualEntry; children: AnnualEntry[] }
+                                                    const expenseEntries: Entry[] = []
+                                                    const incomeEntries: Entry[] = []
+                                                    const asHeading = ([id, d]: AnnualEntry): AnnualEntry =>
+                                                        [id, { ...d, amounts: Array(12).fill('0.00') }]
+                                                    for (const { parent, children } of entries) {
+                                                        // An income parent's children all inherit income,
+                                                        // so only a non-income parent can be mixed.
+                                                        if (incomeIds.has(parent[0])) {
+                                                            incomeEntries.push({ parent, children })
+                                                            continue
+                                                        }
+                                                        const incomeChildren = children.filter(([id]) => incomeIds.has(id))
+                                                        const expenseChildren = children.filter(([id]) => !incomeIds.has(id))
+                                                        // Skip an expense half that would be an empty row (no
+                                                        // own amounts, every child income)
+                                                        if (expenseChildren.length > 0 || incomeChildren.length === 0 || hasAmounts(parent[0])) {
+                                                            expenseEntries.push({ parent, children: expenseChildren })
+                                                        }
+                                                        if (incomeChildren.length > 0) {
+                                                            incomeEntries.push({ parent: asHeading(parent), children: incomeChildren })
+                                                        }
+                                                    }
 
                                                     // Per-month subtotals for each sub-section
                                                     const expenseRows = expenseEntries.flatMap(({ parent, children }) => [parent, ...children])
@@ -579,9 +715,9 @@ function AnnualView() {
                                                                 <tr className="border-b border-ocean-700 hover:bg-ocean-700/40 transition-colors">
                                                                     <td className="px-4 py-3 text-slate-100 font-medium sticky left-0 z-[5] bg-ocean-900">{parentData.name}</td>
                                                                     {parentData.amounts.map((a, i) => (
-                                                                        <td key={i} className="px-3 py-3 text-right text-sky-400">{fmtPlanned(a, parentId)}</td>
+                                                                        <td key={i} className="px-3 py-3 text-right text-sky-400">{fmtCell(a, parentId, i)}</td>
                                                                     ))}
-                                                                    <td className="px-4 py-3 text-right text-teal-400 font-medium">{fmtPlanned(parentTotal, parentId)}</td>
+                                                                    <td className="px-4 py-3 text-right text-teal-400 font-medium">{fmtRowTotal(parentTotal, parentId)}</td>
                                                                 </tr>
                                                                 {children.map(([childId, childData]) => {
                                                                     const childTotal = sumAmounts(childData.amounts)
@@ -589,9 +725,9 @@ function AnnualView() {
                                                                         <tr key={childId} className="border-b border-ocean-700/50 bg-ocean-800/50 hover:bg-ocean-700/30 transition-colors">
                                                                             <td className="py-2.5 pl-8 pr-4 text-slate-300 text-sm border-l-2 border-teal-500 ml-4 sticky left-0 z-[5] bg-ocean-800">{childData.name}</td>
                                                                             {childData.amounts.map((a, i) => (
-                                                                                <td key={i} className="px-3 py-2.5 text-right text-sky-400/80 text-sm">{fmtPlanned(a, childId)}</td>
+                                                                                <td key={i} className="px-3 py-2.5 text-right text-sky-400/80 text-sm">{fmtCell(a, childId, i)}</td>
                                                                             ))}
-                                                                            <td className="px-4 py-2.5 text-right text-teal-400/80 text-sm">{fmtPlanned(childTotal, childId)}</td>
+                                                                            <td className="px-4 py-2.5 text-right text-teal-400/80 text-sm">{fmtRowTotal(childTotal, childId)}</td>
                                                                         </tr>
                                                                     )
                                                                 })}
@@ -652,7 +788,7 @@ function AnnualView() {
                                         // Unfiltered (a single group section), count everything.
                                         const flatRowsGroup = filterGroup || null
                                         const flatClosing = annualPlan
-                                            ? computeClosingBalances(annualPlan, flatGroup, flatRowsGroup, undefined, catMap)
+                                            ? computeClosingBalances(annualPlan, flatGroup, flatRowsGroup, today, catMap)
                                             : Array<number>(12).fill(0)
 
                                         return (
@@ -676,9 +812,9 @@ function AnnualView() {
                                                             <tr className="border-b border-ocean-700 hover:bg-ocean-700/40 transition-colors">
                                                                 <td className="px-4 py-3 text-slate-100 font-medium sticky left-0 z-[5] bg-ocean-900">{parentData.name}</td>
                                                                 {parentData.amounts.map((a, i) => (
-                                                                    <td key={i} className="px-3 py-3 text-right text-sky-400">{fmtPlanned(a, parentId)}</td>
+                                                                    <td key={i} className="px-3 py-3 text-right text-sky-400">{fmtCell(a, parentId, i)}</td>
                                                                 ))}
-                                                                <td className="px-4 py-3 text-right text-teal-400 font-medium">{fmtPlanned(parentTotal, parentId)}</td>
+                                                                <td className="px-4 py-3 text-right text-teal-400 font-medium">{fmtRowTotal(parentTotal, parentId)}</td>
                                                             </tr>
                                                             {children.map(([childId, childData]) => {
                                                                 const childTotal = sumAmounts(childData.amounts)
@@ -686,9 +822,9 @@ function AnnualView() {
                                                                     <tr key={childId} className="border-b border-ocean-700/50 bg-ocean-800/50 hover:bg-ocean-700/30 transition-colors">
                                                                         <td className="py-2.5 pl-8 pr-4 text-slate-300 text-sm border-l-2 border-teal-500 ml-4 sticky left-0 z-[5] bg-ocean-800">{childData.name}</td>
                                                                         {childData.amounts.map((a, i) => (
-                                                                            <td key={i} className="px-3 py-2.5 text-right text-sky-400/80 text-sm">{fmtPlanned(a, childId)}</td>
+                                                                            <td key={i} className="px-3 py-2.5 text-right text-sky-400/80 text-sm">{fmtCell(a, childId, i)}</td>
                                                                         ))}
-                                                                        <td className="px-4 py-2.5 text-right text-teal-400/80 text-sm">{fmtPlanned(childTotal, childId)}</td>
+                                                                        <td className="px-4 py-2.5 text-right text-teal-400/80 text-sm">{fmtRowTotal(childTotal, childId)}</td>
                                                                     </tr>
                                                                 )
                                                             })}

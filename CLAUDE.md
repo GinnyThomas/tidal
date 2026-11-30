@@ -211,7 +211,22 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 **Cash Flow (Annual View):**
 - Opening balance per group per year (editable inline)
 - Closing balance = opening + income - expenses rolling monthly
-- Income determined by `is_income` flag on Category
+- Income per category: its own `is_income`, or its parent's (inherited). A sibling's
+  flag never counts (Property → Mortgage + Rent received must still subtract the
+  mortgage). `incomeCategoryIds()` in `lib/cashFlow.ts` drives both the closing balance
+  and which section a row sits in, so they can't disagree: a mixed parent heads both
+  its Expenses and Income halves
+- Rows show a category if it has any shown OR planned amount, so an unspent budget in
+  a past month stays visible (as —). Row totals link to schedules only while no month
+  shows actuals
+- Months that are over show **actuals** in the rows (header marked "actual", cells link to
+  that month's transactions); current/future months show planned. Same figures the
+  closing balance counts (`withActualsForPastMonths()` / `showsActuals()`)
+- "Tracking started" date (`users.tracking_start_date`, `PUT /plan/tracking-start`,
+  returned on `GET /plan/{year}`): months before it stay planned instead of looking
+  like months with no spending. A mid-month start counts that whole month as tracked.
+  Years 2000–2100 only (backend 422 + frontend check: a half-typed year like 0020 is a
+  valid date). Saved on blur; a half-edited input (`validity.badInput`) reverts, not clears
 - Expenses/Income shown in separate sub-sections within each group
 - Default: cash flow ON
 

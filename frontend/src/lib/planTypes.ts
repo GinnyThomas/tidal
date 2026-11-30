@@ -38,4 +38,7 @@ export type AnnualPlan = {
     year: number
     months: MonthlyPlan[]
     opening_balances: OpeningBalance[]
+    // Day the user started recording every transaction (YYYY-MM-DD); months
+    // before it show planned amounts. Null/absent = no cut-off.
+    tracking_start_date?: string | null
 }

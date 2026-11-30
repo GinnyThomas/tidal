@@ -12,9 +12,9 @@
 # everything was effectively untyped.
 
 import uuid
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
-from sqlalchemy import DateTime, Integer, String, Uuid
+from sqlalchemy import Date, DateTime, Integer, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.database import Base
@@ -88,6 +88,11 @@ class User(Base):
     # IANA timezone name e.g. "UTC", "Europe/London", "America/New_York".
     # We store the name (not the UTC offset) because offsets change with DST.
     timezone: Mapped[str] = mapped_column(String(50), nullable=False, default="UTC")
+
+    # The day the user started recording every transaction. The Annual view
+    # treats months before it as planned (there are no real actuals to show)
+    # instead of counting them as spending nothing. NULL = no cut-off.
+    tracking_start_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     # --- Timestamps ---
     #

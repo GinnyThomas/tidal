@@ -12,7 +12,7 @@
 // One axios.get call on mount: GET /api/v1/plan/{year}
 // Returns an AnnualPlan: { year, months: MonthlyPlan[12] }
 
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
@@ -66,9 +66,15 @@ function makeAnnualPlan(
 describe('AnnualView', () => {
     beforeEach(() => {
         localStorage.setItem('access_token', 'fake-token')
+        // Pin "today" to January 2026 so no month of 2026 is past: rows show
+        // planned amounts unless a test sets its own date. Past months show
+        // actuals, so without this the suite would depend on the real clock.
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2026-01-15'))
     })
 
     afterEach(() => {
+        vi.useRealTimers()
         localStorage.clear()
         vi.clearAllMocks()
         // Clear the module-level session cache so each test starts fresh
@@ -85,20 +91,14 @@ describe('AnnualView', () => {
         // Cache key format is "year:group" — empty group for default view
         annualPlanCache.set('2026:', cachedPlan)
 
-        // Fix the system clock so the component defaults to 2026
-        vi.useFakeTimers({ toFake: ['Date'] })
-        vi.setSystemTime(new Date('2026-06-15'))
-        try {
-            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+        // The suite pins today to January 2026, so the component defaults to 2026
+        render(<MemoryRouter><AnnualView /></MemoryRouter>)
 
-            // The cached category should appear immediately — no loading state
-            expect(await screen.findByText('Bills')).toBeInTheDocument()
+        // The cached category should appear immediately — no loading state
+        expect(await screen.findByText('Bills')).toBeInTheDocument()
 
-            // axios.get should NOT have been called — data came from the cache
-            expect(vi.mocked(axios.get)).not.toHaveBeenCalled()
-        } finally {
-            vi.useRealTimers()
-        }
+        // axios.get should NOT have been called — data came from the cache
+        expect(vi.mocked(axios.get)).not.toHaveBeenCalled()
     })
 
     // =========================================================================
@@ -503,6 +503,194 @@ describe('AnnualView', () => {
         }
     })
 
+    // =========================================================================
+    // Past months show actuals, so the rows add up to the closing balance
+    // =========================================================================
+
+    describe('past months show actual amounts', () => {
+        // Today: 15 March 2026 → Jan and Feb are past, March is current
+        const rentRows = () => {
+            const rowsByMonth: Record<number, ReturnType<typeof makePlanRow>[]> = {}
+            for (let i = 0; i < 12; i++) {
+                rowsByMonth[i] = [
+                    makePlanRow({
+                        category_id: 'cat-rent',
+                        category_name: 'Rent',
+                        planned: '100.00',
+                        actual: i === 0 ? '80.00' : i === 1 ? '120.00' : '0.00',
+                    }),
+                    makePlanRow({
+                        category_id: 'cat-surprise',
+                        category_name: 'Surprise',
+                        planned: '0.00',
+                        actual: i === 1 ? '35.00' : '0.00',
+                    }),
+                ]
+            }
+            return makeAnnualPlan(2026, rowsByMonth)
+        }
+
+        beforeEach(() => {
+            vi.setSystemTime(new Date('2026-03-15'))
+        })
+
+        it('shows actuals in past months and planned from the current month on', async () => {
+            vi.mocked(axios.get).mockResolvedValueOnce({ data: rentRows() })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+
+            const cells = (await screen.findByText('Rent')).closest('tr')!.querySelectorAll('td')
+            expect(cells[1].textContent).toBe('80.00')    // Jan actual
+            expect(cells[2].textContent).toBe('120.00')   // Feb actual
+            expect(cells[3].textContent).toBe('100.00')   // Mar planned (current)
+            expect(cells[13].textContent).toBe('1,200.00') // 80 + 120 + 10 × 100
+        })
+
+        it('shows a category that has actual spend but nothing planned', async () => {
+            vi.mocked(axios.get).mockResolvedValueOnce({ data: rentRows() })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+
+            const cells = (await screen.findByText('Surprise')).closest('tr')!.querySelectorAll('td')
+            expect(cells[2].textContent).toBe('35.00')
+        })
+
+        it('monthly totals use the shown amounts, matching the closing balance', async () => {
+            vi.mocked(axios.get).mockResolvedValueOnce({ data: rentRows() })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+
+            await screen.findByText('Rent')
+            const totalCells = screen.getByText('Total', { selector: 'td' }).closest('tr')!.querySelectorAll('td')
+            expect(totalCells[2].textContent).toBe('155.00') // Feb: 120 + 35
+
+            const closingCells = screen.getByText('Closing Balance').closest('tr')!.querySelectorAll('td')
+            expect(closingCells[2].textContent).toBe('-235.00') // -(80) - (155)
+        })
+
+        it('marks past month columns as actual', async () => {
+            vi.mocked(axios.get).mockResolvedValueOnce({ data: rentRows() })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+
+            await screen.findByText('Rent')
+            expect(screen.getByRole('columnheader', { name: /Jan.*actual/i })).toBeInTheDocument()
+            expect(screen.getByRole('columnheader', { name: /Feb.*actual/i })).toBeInTheDocument()
+            expect(screen.getByRole('columnheader', { name: 'Mar' })).toBeInTheDocument()
+        })
+
+        it('months before the tracking start show planned, not actual', async () => {
+            const plan = { ...rentRows(), tracking_start_date: '2026-02-01' }
+            vi.mocked(axios.get).mockResolvedValueOnce({ data: plan })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+
+            const cells = (await screen.findByText('Rent')).closest('tr')!.querySelectorAll('td')
+            expect(cells[1].textContent).toBe('100.00')  // Jan: before tracking → planned
+            expect(cells[2].textContent).toBe('120.00')  // Feb: tracked and over → actual
+            expect(screen.getByRole('columnheader', { name: 'Jan' })).toBeInTheDocument()
+            expect(screen.getByRole('columnheader', { name: /Feb.*actual/i })).toBeInTheDocument()
+        })
+
+        it('saves a new tracking start date and reloads the plan', async () => {
+            vi.mocked(axios.get).mockResolvedValue({ data: rentRows() })
+            vi.mocked(axios.put).mockResolvedValueOnce({ data: { tracking_start_date: '2026-02-01' } })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+            await screen.findByText('Rent')
+
+            const input = screen.getByLabelText(/tracking started/i)
+            // Mid-typing changes don't save — only leaving the field does
+            fireEvent.change(input, { target: { value: '0002-02-01' } })
+            fireEvent.change(input, { target: { value: '2026-02-01' } })
+            expect(vi.mocked(axios.put)).not.toHaveBeenCalled()
+            fireEvent.blur(input)
+
+            await waitFor(() => expect(vi.mocked(axios.put)).toHaveBeenCalledWith(
+                `${getApiBaseUrl()}/api/v1/plan/tracking-start`,
+                { tracking_start_date: '2026-02-01' },
+                expect.anything(),
+            ))
+            await waitFor(() => expect(vi.mocked(axios.get)).toHaveBeenCalledTimes(2))
+        })
+
+        it('leaving the tracking start field unchanged does not save', async () => {
+            vi.mocked(axios.get).mockResolvedValue({ data: { ...rentRows(), tracking_start_date: '2026-02-01' } })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+            await screen.findByText('Rent')
+
+            const input = screen.getByLabelText(/tracking started/i)
+            fireEvent.focus(input)
+            fireEvent.blur(input)
+
+            expect(vi.mocked(axios.put)).not.toHaveBeenCalled()
+        })
+
+        it('clearing the tracking start date sends null', async () => {
+            vi.mocked(axios.get).mockResolvedValue({ data: { ...rentRows(), tracking_start_date: '2026-02-01' } })
+            vi.mocked(axios.put).mockResolvedValueOnce({ data: { tracking_start_date: null } })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+            await screen.findByText('Rent')
+
+            const input = screen.getByLabelText(/tracking started/i)
+            expect(input).toHaveValue('2026-02-01')
+            fireEvent.change(input, { target: { value: '' } })
+            fireEvent.blur(input)
+
+            await waitFor(() => expect(vi.mocked(axios.put)).toHaveBeenCalledWith(
+                `${getApiBaseUrl()}/api/v1/plan/tracking-start`,
+                { tracking_start_date: null },
+                expect.anything(),
+            ))
+        })
+
+        it('a half-edited date (browser reports it as empty) does not clear the saved one', async () => {
+            vi.mocked(axios.get).mockResolvedValue({ data: { ...rentRows(), tracking_start_date: '2026-02-01' } })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+            await screen.findByText('Rent')
+
+            const input = screen.getByLabelText(/tracking started/i)
+            // A native date input with one segment cleared has value '' and badInput
+            Object.defineProperty(input, 'validity', { value: { badInput: true }, configurable: true })
+            fireEvent.change(input, { target: { value: '' } })
+            fireEvent.blur(input)
+
+            expect(vi.mocked(axios.put)).not.toHaveBeenCalled()
+            expect(input).toHaveValue('2026-02-01')
+        })
+
+        it('rejects an implausible year instead of saving it', async () => {
+            vi.mocked(axios.get).mockResolvedValue({ data: rentRows() })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+            await screen.findByText('Rent')
+
+            const input = screen.getByLabelText(/tracking started/i)
+            fireEvent.change(input, { target: { value: '0020-02-01' } })
+            fireEvent.blur(input)
+
+            expect(vi.mocked(axios.put)).not.toHaveBeenCalled()
+            expect(screen.getByText(/between 2000 and 2100/i)).toBeInTheDocument()
+        })
+
+        it("links an actual amount to that category's transactions for the month", async () => {
+            vi.mocked(axios.get).mockResolvedValueOnce({ data: rentRows() })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+
+            await screen.findByText('Rent')
+            const link = screen.getByRole('link', { name: '120.00' })
+            const params = new URLSearchParams(link.getAttribute('href')!.split('?')[1])
+            expect(link.getAttribute('href')!.startsWith('/transactions?')).toBe(true)
+            expect(params.get('category_id')).toBe('cat-rent')
+            expect(params.get('date_from')).toBe('2026-02-01')
+            expect(params.get('date_to')).toBe('2026-02-28')
+        })
+    })
+
     it('shows separate income subtotal when a group has income rows', async () => {
         vi.mocked(axios.get).mockResolvedValueOnce({
             data: makeAnnualPlan(2026, {
@@ -525,6 +713,58 @@ describe('AnnualView', () => {
         // España only has expenses — no income total
         expect(screen.getByText('── España Expenses Total ──')).toBeInTheDocument()
         expect(screen.queryByText('── España Income Total ──')).not.toBeInTheDocument()
+    })
+
+    it('splits a mixed parent: expense children under Expenses, income children under Income', async () => {
+        // "Property" (not income) has Mortgage (expense) and Rent received (income).
+        // Each child sits in the section matching how the closing balance counts it.
+        const rows = [
+            makePlanRow({ category_id: 'cat-property', category_name: 'Property', planned: '0.00', group: 'UK' }),
+            makePlanRow({ category_id: 'cat-mortgage', category_name: 'Mortgage', parent_category_id: 'cat-property', planned: '900.00', group: 'UK' }),
+            makePlanRow({ category_id: 'cat-rent-in', category_name: 'Rent received', parent_category_id: 'cat-property', planned: '1200.00', group: 'UK', is_income: true }),
+            makePlanRow({ category_id: 'cat-es', category_name: 'Groceries ES', planned: '200.00', group: 'España' }),
+        ]
+        vi.mocked(axios.get).mockResolvedValueOnce({ data: makeAnnualPlan(2026, { 0: rows }) })
+
+        render(<MemoryRouter><AnnualView /></MemoryRouter>)
+        await screen.findByText('Mortgage')
+
+        const totalOf = (label: string) =>
+            screen.getByText(label).closest('tr')!.querySelectorAll('td')[1].textContent
+        expect(totalOf('── UK Expenses Total ──')).toBe('900.00')
+        expect(totalOf('── UK Income Total ──')).toBe('1,200.00')
+        // The parent heads both halves of its block
+        expect(screen.getAllByText('Property')).toHaveLength(2)
+    })
+
+    it('keeps a budget for a month that is over visible even when nothing was spent', async () => {
+        // Today: September 2026. July had a £600 Holiday budget, nothing spent.
+        vi.setSystemTime(new Date('2026-09-15'))
+        vi.mocked(axios.get).mockResolvedValueOnce({
+            data: makeAnnualPlan(2026, {
+                6: [makePlanRow({ category_id: 'cat-holiday', category_name: 'Holiday', planned: '600.00', actual: '0.00' })],
+            }),
+        })
+
+        render(<MemoryRouter><AnnualView /></MemoryRouter>)
+
+        const cells = (await screen.findByText('Holiday')).closest('tr')!.querySelectorAll('td')
+        expect(cells[7].textContent).toBe('—') // July shows the (zero) actual
+    })
+
+    it('row totals that include actuals are plain text, not links to schedules', async () => {
+        vi.setSystemTime(new Date('2026-03-15'))
+        vi.mocked(axios.get).mockResolvedValueOnce({
+            data: makeAnnualPlan(2026, Object.fromEntries(Array.from({ length: 12 }, (_, i) => [i, [
+                makePlanRow({ category_id: 'cat-rent', category_name: 'Rent', planned: '100.00', actual: '80.00' }),
+            ]]))),
+        })
+
+        render(<MemoryRouter><AnnualView /></MemoryRouter>)
+
+        const cells = (await screen.findByText('Rent')).closest('tr')!.querySelectorAll('td')
+        expect(cells[13].textContent).toBe('1,160.00') // 2 × 80 + 10 × 100
+        expect(cells[13].querySelector('a')).toBeNull()
     })
 
     // =========================================================================
