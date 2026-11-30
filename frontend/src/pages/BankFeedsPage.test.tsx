@@ -1,6 +1,6 @@
 // pages/BankFeedsPage.test.tsx
 
-import { render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
@@ -68,6 +68,12 @@ describe('BankFeedsPage', () => {
     })
 
     afterEach(() => {
+        // Unmount BEFORE clearing mocks. A test can finish (its text is on
+        // screen) while React still has an effect queued, e.g. the
+        // institutions fetch that runs once providers arrive. Unmounting runs
+        // it now; left to RTL's own cleanup (after this hook), it could fire
+        // after clearAllMocks and count as a call in the NEXT test (flaky in CI).
+        cleanup()
         localStorage.clear()
         vi.clearAllMocks()
         vi.unstubAllGlobals()
