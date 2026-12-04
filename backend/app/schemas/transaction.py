@@ -266,3 +266,38 @@ class ConvertToTransferRequest(BaseModel):
 
     other_account_id: uuid.UUID
     other_transaction_id: Optional[uuid.UUID] = None
+
+
+# =============================================================================
+# Category suggestions (services/category_suggestions.py)
+# =============================================================================
+
+
+class CategorySuggestionItem(BaseModel):
+    """One row of the CSV review step: who was paid, and which way the money went."""
+
+    payee: Optional[str] = Field(default=None, max_length=500)
+    transaction_type: TransactionType
+
+
+class CategorySuggestionsRequest(BaseModel):
+    """Body for POST /api/v1/transactions/category-suggestions."""
+
+    # Same ceiling as an import batch (_MAX_IMPORT_ROWS in the router).
+    items: list[CategorySuggestionItem] = Field(max_length=5000)
+
+
+class CategorySuggestionsResponse(BaseModel):
+    """One suggestion per request item, same order; null = no history for that payee."""
+
+    suggestions: list[Optional[uuid.UUID]]
+
+
+class SimilarUncategorisedResponse(BaseModel):
+    count: int
+    # The category "Apply to similar" would give them (the source's), for the prompt.
+    category_name: Optional[str] = None
+
+
+class ApplyCategoryToSimilarResponse(BaseModel):
+    updated: int

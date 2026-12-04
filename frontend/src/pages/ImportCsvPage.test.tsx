@@ -3,7 +3,7 @@
 // Integration tests for the CSV import multi-step flow.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import axios from 'axios'
 import ImportCsvPage from './ImportCsvPage'
@@ -536,9 +536,10 @@ describe('ImportCsvPage', () => {
     fireEvent.click(screen.getByRole('button', { name: /Import \d+ transaction/i }))
 
     await waitFor(() => {
-      expect(mockedAxios.post).toHaveBeenCalled()
+      expect(mockedAxios.post).toHaveBeenCalledWith(expect.stringContaining('/transactions/import'), expect.anything(), expect.anything())
     })
-    const body = vi.mocked(mockedAxios.post).mock.calls[0][1] as { transactions: { payee: string; notes?: string }[] }
+    const importCall = vi.mocked(mockedAxios.post).mock.calls.find(c => String(c[0]).includes('/transactions/import'))!
+    const body = importCall[1] as { transactions: { payee: string; notes?: string }[] }
     expect(body.transactions).toHaveLength(1)
     expect(body.transactions[0].payee.length).toBeLessThanOrEqual(100)
     expect(body.transactions[0].notes).toBe(longDescription)
@@ -847,5 +848,97 @@ describe('ImportCsvPage', () => {
         expect.any(Object),
       )
     })
+  })
+
+  // ── Categories suggested from the user's history ────────────────────────────
+
+  function mockPostWithSuggestions(suggestions: (string | null)[]) {
+    mockedAxios.post = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/category-suggestions')) return Promise.resolve({ data: { suggestions } })
+      return Promise.resolve({ data: { created: 1, skipped_duplicates: 0, skipped_rows: [] } })
+    })
+  }
+
+  it('asks for suggestions with each row\'s payee and direction', async () => {
+    mockPostWithSuggestions([null])
+    await uploadMonzoFileAndReachReview()
+
+    await waitFor(() => {
+      expect(mockedAxios.post).toHaveBeenCalledWith(
+        expect.stringContaining('/transactions/category-suggestions'),
+        { items: [{ payee: 'Tesco', transaction_type: 'expense' }] },
+        expect.objectContaining({ headers: { Authorization: 'Bearer fake-token' } }),
+      )
+    })
+  })
+
+  it('pre-fills the suggested category and marks it as suggested', async () => {
+    mockPostWithSuggestions(['cat-groceries'])
+    await uploadMonzoFileAndReachReview()
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Category for row 1/i)).toHaveValue('cat-groceries')
+    })
+    expect(screen.getByText(/suggested/i)).toBeInTheDocument()
+
+    // Changing it drops the "suggested" marker — it's now the user's pick.
+    fireEvent.change(screen.getByLabelText(/Category for row 1/i), { target: { value: 'cat-transport' } })
+    expect(screen.queryByText(/suggested/i)).not.toBeInTheDocument()
+  })
+
+  it('imports the suggested category unless the user clears it', async () => {
+    mockPostWithSuggestions(['cat-groceries'])
+    await uploadMonzoFileAndReachReview()
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Category for row 1/i)).toHaveValue('cat-groceries')
+    })
+
+    fireEvent.change(screen.getByLabelText(/Category for row 1/i), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: /Import \d+ transaction/i }))
+
+    await waitFor(() => {
+      expect(mockedAxios.post).toHaveBeenCalledWith(
+        expect.stringContaining('/transactions/import'),
+        expect.objectContaining({
+          transactions: [expect.objectContaining({ category_id: null })],
+        }),
+        expect.any(Object),
+      )
+    })
+  })
+
+  it('ignores suggestions that arrive after the rows were replaced', async () => {
+    // First file's suggestions are slow; the user goes Back and uploads again
+    // before they arrive. The late answer belongs to the old rows and must not
+    // be applied, by position, to the new ones.
+    const pending: ((value: unknown) => void)[] = []
+    mockedAxios.post = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/category-suggestions')) return new Promise(resolve => pending.push(resolve))
+      return Promise.resolve({ data: { created: 1, skipped_duplicates: 0, skipped_rows: [] } })
+    })
+    await uploadMonzoFileAndReachReview()
+    await waitFor(() => expect(pending).toHaveLength(1))
+
+    fireEvent.click(screen.getByRole('button', { name: /^Back$/ }))
+    const csvContent = 'Transaction ID,Date,...'
+    const file = new File([csvContent], 'monzo2.csv', { type: 'text/csv' })
+    Object.defineProperty(file, 'text', { value: () => Promise.resolve(csvContent) })
+    fireEvent.change(screen.getByLabelText(/CSV or XLSX file/i), { target: { files: [file] } })
+    await waitFor(() => screen.getByRole('button', { name: /Import \d+ transaction/i }), { timeout: 3000 })
+    await waitFor(() => expect(pending).toHaveLength(2))
+
+    await act(async () => {
+      pending[1]({ data: { suggestions: [null] } })
+      pending[0]({ data: { suggestions: ['cat-groceries'] } })
+    })
+
+    expect(screen.getByLabelText(/Category for row 1/i)).toHaveValue('')
+    expect(screen.queryByText(/suggested/i)).not.toBeInTheDocument()
+  })
+
+  it('still reaches review when suggestions fail', async () => {
+    mockedAxios.post = vi.fn().mockRejectedValue(new Error('down'))
+    await uploadMonzoFileAndReachReview()
+    expect(screen.getByLabelText(/Category for row 1/i)).toHaveValue('')
   })
 })

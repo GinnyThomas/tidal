@@ -183,7 +183,7 @@ def sync_account(db: Session, link: BankAccountLink, providers: dict[str, BankFe
     link.last_sync_attempt_at = now
     link.last_sync_error = None
     try:
-        result = import_rows(db, link.user_id, account, rows)
+        result = import_rows(db, link.user_id, account, rows, suggest_categories_from_history=True)
         db.commit()  # import_rows only commits when it created something
     except Exception:
         # Rolled back: no transactions, and last_synced_at stays put so the
