@@ -42,9 +42,9 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 
 ---
 
-## All Phases Complete — 1033 Tests
+## All Phases Complete — 1036 Tests
 
-**421 backend (+12 Postgres-only, skipped locally) · 612 frontend · 1033 total**
+**423 backend (+12 Postgres-only, skipped locally) · 613 frontend · 1036 total**
 
 - ✅ Phase 0-7: Walking skeleton through Reallocation
 - ✅ Phase 8: Styling, mobile, demo account, annual view, drill-downs
@@ -249,7 +249,8 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 **Categories from Payee History (`services/category_suggestions.py`):**
 - Suggestion = the category most recently given to the same payee AND type (expense/income
   kept apart: an imported refund is "income" and must not get the expense category).
-  Ignores split transactions, transfers and soft-deleted categories
+  Ignores split transactions, transfers, and soft-deleted or hidden categories (hidden ones aren't in
+  the CSV review dropdown). "Apply to similar" never spreads a soft-deleted category
 - `normalise_payee()`: lowercase, letters only (digits/punctuation → space), single-spaced,
   so "TESCO STORES 1234" = "Tesco Stores 5678". Matching runs in Python over the user's
   categorised history (can't normalise portably in SQL); fine for one person's data
@@ -460,4 +461,4 @@ cd backend && ./scripts/refresh_demo.sh
 
 ---
 
-*Last updated: December 2026 — 1033 tests · Live at tidal-vert.vercel.app*
+*Last updated: December 2026 — 1036 tests · Live at tidal-vert.vercel.app*

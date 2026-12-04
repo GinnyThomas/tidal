@@ -3,7 +3,7 @@
 // Integration tests for the CSV import multi-step flow.
 
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import axios from 'axios'
 import ImportCsvPage from './ImportCsvPage'
@@ -905,6 +905,35 @@ describe('ImportCsvPage', () => {
         expect.any(Object),
       )
     })
+  })
+
+  it('ignores suggestions that arrive after the rows were replaced', async () => {
+    // First file's suggestions are slow; the user goes Back and uploads again
+    // before they arrive. The late answer belongs to the old rows and must not
+    // be applied, by position, to the new ones.
+    const pending: ((value: unknown) => void)[] = []
+    mockedAxios.post = vi.fn().mockImplementation((url: string) => {
+      if (url.includes('/category-suggestions')) return new Promise(resolve => pending.push(resolve))
+      return Promise.resolve({ data: { created: 1, skipped_duplicates: 0, skipped_rows: [] } })
+    })
+    await uploadMonzoFileAndReachReview()
+    await waitFor(() => expect(pending).toHaveLength(1))
+
+    fireEvent.click(screen.getByRole('button', { name: /^Back$/ }))
+    const csvContent = 'Transaction ID,Date,...'
+    const file = new File([csvContent], 'monzo2.csv', { type: 'text/csv' })
+    Object.defineProperty(file, 'text', { value: () => Promise.resolve(csvContent) })
+    fireEvent.change(screen.getByLabelText(/CSV or XLSX file/i), { target: { files: [file] } })
+    await waitFor(() => screen.getByRole('button', { name: /Import \d+ transaction/i }), { timeout: 3000 })
+    await waitFor(() => expect(pending).toHaveLength(2))
+
+    await act(async () => {
+      pending[1]({ data: { suggestions: [null] } })
+      pending[0]({ data: { suggestions: ['cat-groceries'] } })
+    })
+
+    expect(screen.getByLabelText(/Category for row 1/i)).toHaveValue('')
+    expect(screen.queryByText(/suggested/i)).not.toBeInTheDocument()
   })
 
   it('still reaches review when suggestions fail', async () => {

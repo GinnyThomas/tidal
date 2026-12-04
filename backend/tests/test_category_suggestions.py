@@ -3,7 +3,7 @@
 # Tests for categorising imported transactions from the user's own history:
 #   - services/category_suggestions.py (normalise_payee, suggest_categories)
 #   - POST /api/v1/transactions/category-suggestions   (CSV review pre-fill)
-#   - bank sync filling categories in (import_rows(suggest_categories=True))
+#   - bank sync filling categories in (import_rows(suggest_categories_from_history=True))
 #   - GET  /api/v1/transactions/{id}/similar-uncategorised
 #   - POST /api/v1/transactions/{id}/apply-category-to-similar
 #   - GET  /api/v1/transactions?uncategorised=true
@@ -168,6 +168,24 @@ def test_suggestion_ignores_deleted_categories(test_client) -> None:
     assert _suggest(test_client, token, [{"payee": "Tesco", "transaction_type": "expense"}]) == [None]
 
 
+def test_suggestion_ignores_hidden_categories(test_client) -> None:
+    """Hidden categories aren't in the review dropdown, so suggesting one would
+    show the row as uncategorised while importing a category the user can't see."""
+    token = _register_and_login(test_client)
+    account_id = _create_account(test_client, token)
+    response = test_client.post(
+        "/api/v1/categories", json={"name": "Old Groceries"}, headers=_auth(token),
+    )
+    assert response.status_code == 201, response.text
+    hidden = response.json()["id"]
+    _create_tx(test_client, token, account_id, "Tesco", hidden)
+    response = test_client.patch(f"/api/v1/categories/{hidden}/toggle-visibility", headers=_auth(token))
+    assert response.status_code == 200, response.text
+    assert response.json()["is_hidden"] is True
+
+    assert _suggest(test_client, token, [{"payee": "Tesco", "transaction_type": "expense"}]) == [None]
+
+
 def test_suggestion_never_uses_another_users_history(test_client) -> None:
     other = _register_and_login(test_client, "other@example.com")
     other_account = _create_account(test_client, other)
@@ -305,6 +323,29 @@ def test_apply_from_uncategorised_source_changes_nothing(test_client) -> None:
         f"/api/v1/transactions/{source}/apply-category-to-similar", headers=_auth(token),
     )
     assert response.json() == {"updated": 0}
+
+
+def test_apply_from_source_with_deleted_category_changes_nothing(test_client) -> None:
+    """A transaction can still point at a soft-deleted category; that category
+    must not be spread to others."""
+    token = _register_and_login(test_client)
+    account_id = _create_account(test_client, token)
+    response = test_client.post(
+        "/api/v1/categories", json={"name": "Temporary"}, headers=_auth(token),
+    )
+    assert response.status_code == 201, response.text
+    temp = response.json()["id"]
+    source = _create_tx(test_client, token, account_id, "Tesco", temp)
+    other = _create_tx(test_client, token, account_id, "Tesco", None)
+    assert test_client.delete(f"/api/v1/categories/{temp}", headers=_auth(token)).status_code in (200, 204)
+
+    assert _similar_count(test_client, token, source) == 0
+    response = test_client.post(
+        f"/api/v1/transactions/{source}/apply-category-to-similar", headers=_auth(token),
+    )
+    assert response.json() == {"updated": 0}
+    category = test_client.get(f"/api/v1/transactions/{other}", headers=_auth(token)).json()["category_id"]
+    assert category is None
 
 
 def test_apply_category_to_similar_is_scoped_to_owner(test_client) -> None:

@@ -5,7 +5,7 @@
 # the same type (expense / income).
 #
 # Used by:
-#   - bank sync (import_rows(suggest_categories=True)) — fills categories in
+#   - bank sync (import_rows(suggest_categories_from_history=True)) — fills categories in
 #   - POST /transactions/category-suggestions — pre-fills the CSV review step,
 #     where the user can still change or clear each one
 #   - "Apply to similar" on the Transactions page (same payee matching)
@@ -53,6 +53,10 @@ def suggest_categories(
     Returns {(normalised payee, type): category_id} for each wanted key the
     user's history has an answer for. Keys with no history are left out.
 
+    Deleted and hidden categories are never suggested: the CSV review dropdown
+    doesn't list hidden ones, so a hidden suggestion would show as "no
+    category" yet still be imported.
+
     Reads every categorised, non-split transaction of the user in Python,
     newest first, because the normalisation can't be done portably in SQL.
     Fine for one person's data; revisit with a stored normalised column if
@@ -73,6 +77,7 @@ def suggest_categories(
             Transaction.payee.isnot(None),
             Transaction.transaction_type.in_(SUGGESTABLE_TYPES),
             Category.deleted_at.is_(None),
+            Category.is_hidden.is_(False),
         )
         .order_by(Transaction.date.desc(), Transaction.created_at.desc())
     )
@@ -91,7 +96,9 @@ def suggest_categories(
 def find_similar_uncategorised(db: Session, source: Transaction) -> list[Transaction]:
     """
     The user's other uncategorised transactions with the same normalised payee
-    and type as `source`. Empty unless `source` itself has a category to share.
+    and type as `source`. Empty unless `source` itself has a category to share:
+    one that still exists (a transaction can point at a soft-deleted category,
+    which must not be spread to others). A hidden one is fine — the user picked it.
     """
     payee = normalise_payee(source.payee)
     if (
@@ -100,6 +107,9 @@ def find_similar_uncategorised(db: Session, source: Transaction) -> list[Transac
         or source.transaction_type not in SUGGESTABLE_TYPES
         or not payee
     ):
+        return []
+    category = db.get(Category, source.category_id)
+    if category is None or category.deleted_at is not None:
         return []
 
     candidates = db.query(Transaction).filter(

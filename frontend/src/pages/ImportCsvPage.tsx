@@ -21,7 +21,7 @@
 import axios from 'axios'
 import Papa from 'papaparse'
 import * as XLSX from 'xlsx'
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useNavigate } from 'react-router-dom'
 import Layout from '../components/Layout'
 import CsvMappingForm from '../components/CsvMappingForm'
@@ -165,6 +165,10 @@ export default function ImportCsvPage() {
   const [dedupLoading, setDedupLoading] = useState(false)
   const [dedupError, setDedupError] = useState<string | null>(null)
   const [bulkCategoryId, setBulkCategoryId] = useState('')
+  // Bumped every time the review rows are rebuilt (runDedup). A suggestions
+  // response only applies if no newer run has started since it was asked for:
+  // it's matched to rows by position, so it must never land on other rows.
+  const reviewRunRef = useRef(0)
 
   // Step 4 state
   const [importResult, setImportResult] = useState<{
@@ -376,6 +380,7 @@ export default function ImportCsvPage() {
   }
 
   async function runDedup(rows: ParsedRow[], accountId: string) {
+    const run = ++reviewRunRef.current
     setDedupLoading(true)
     setDedupError(null)
     try {
@@ -466,7 +471,7 @@ export default function ImportCsvPage() {
       }
 
       setClassifiedRows(classified)
-      void prefillSuggestedCategories(classified)
+      void prefillSuggestedCategories(classified, run)
     } catch {
       // If the duplicate-check fetch fails, let the user proceed but warn them.
       // Mark all rows as new so the import button is available.
@@ -475,7 +480,7 @@ export default function ImportCsvPage() {
       )
       const fallback = rows.map(row => ({ ...row, status: 'new' as const, included: true, categoryId: '', suggestedCategoryId: '' }))
       setClassifiedRows(fallback)
-      void prefillSuggestedCategories(fallback)
+      void prefillSuggestedCategories(fallback, run)
     } finally {
       setDedupLoading(false)
     }
@@ -511,8 +516,9 @@ export default function ImportCsvPage() {
   // last gave the same payee (backend: services/category_suggestions.py).
   // Runs after the review table is shown, so a slow or failed request never
   // blocks the import — rows simply stay uncategorised. Only rows the user
-  // hasn't picked a category for yet are filled in.
-  async function prefillSuggestedCategories(rows: ClassifiedRow[]) {
+  // hasn't picked a category for yet are filled in, and only while these are
+  // still the rows on screen (`run` is still the latest review run).
+  async function prefillSuggestedCategories(rows: ClassifiedRow[], run: number) {
     if (rows.length === 0) return
     try {
       const resp = await axios.post(
@@ -528,6 +534,7 @@ export default function ImportCsvPage() {
       )
       const suggestions: unknown = resp.data?.suggestions
       if (!Array.isArray(suggestions) || suggestions.length !== rows.length) return
+      if (run !== reviewRunRef.current) return
       setClassifiedRows(prev => prev.map((r, i) => {
         const suggested = suggestions[i]
         if (typeof suggested !== 'string' || r.categoryId !== '') return r

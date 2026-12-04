@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.models.account import Account
 from app.models.transaction import Transaction
-from app.services.category_suggestions import normalise_payee, suggest_categories
+from app.services.category_suggestions import SuggestionKey, normalise_payee, suggest_categories
 from app.services.dedup import compute_dedup_hash
 
 
@@ -82,7 +82,7 @@ def import_rows(
         ).all()
     }
 
-    suggestions = {}
+    suggestions: dict[SuggestionKey, uuid.UUID] = {}
     if suggest_categories_from_history:
         suggestions = suggest_categories(db, user_id, (
             (normalise_payee(row.payee), _transaction_type(row.amount))
