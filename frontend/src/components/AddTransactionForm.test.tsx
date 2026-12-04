@@ -489,6 +489,136 @@ describe('AddTransactionForm', () => {
         expect(mockOnUpdated).not.toHaveBeenCalled()
     })
 
+    // Match an existing transaction: when the other side was imported too,
+    // the form offers it, so converting pairs the two rows instead of creating a third.
+
+    const candidate = (overrides = {}) => ({
+        ...editingTransaction,
+        id: 'tx-other-001',
+        account_id: 'acc-002',
+        transaction_type: 'expense',
+        date: '2026-03-16',
+        payee: 'To savings',
+        ...overrides,
+    })
+
+    // Accounts and categories for the form; `candidates` for the transfer-candidates lookup.
+    const mockGets = (candidates: unknown[]) => {
+        vi.mocked(axios.get).mockImplementation(async (url: string) => {
+            if (url.includes('/transfer-candidates')) return { data: candidates }
+            if (url.endsWith('/accounts')) {
+                return { data: [makeAccount(), makeAccount({ id: 'acc-002', name: 'Savings' })] }
+            }
+            if (url.endsWith('/categories')) return { data: [makeCategory()] }
+            return { data: [] }
+        })
+    }
+
+    const openConvertAndPick = async () => {
+        await userEvent.click(screen.getByText(/actually a transfer/i))
+        await userEvent.selectOptions(await screen.findByLabelText(/other account for transfer/i), 'acc-002')
+    }
+
+    const renderEditing = (onUpdated = vi.fn()) => render(
+        <MemoryRouter>
+            <AddTransactionForm
+                onTransactionAdded={mockOnTransactionAdded}
+                editingTransaction={editingTransaction}
+                onTransactionUpdated={onUpdated}
+            />
+        </MemoryRouter>
+    )
+
+    it('looks for the other side on the chosen account and pairs with it by default', async () => {
+        mockGets([candidate(), candidate({ id: 'tx-other-002', date: '2026-03-12', payee: 'Older' })])
+        vi.mocked(axios.post).mockResolvedValueOnce({ data: [] })
+        const onUpdated = vi.fn()
+        renderEditing(onUpdated)
+
+        await openConvertAndPick()
+
+        expect(vi.mocked(axios.get)).toHaveBeenCalledWith(
+            `${getApiBaseUrl()}/api/v1/transactions/tx-edit-001/transfer-candidates?other_account_id=acc-002`,
+            expect.objectContaining({ headers: { Authorization: 'Bearer fake-token' } })
+        )
+        const closest = await screen.findByRole('radio', { name: /2026-03-16.*To savings.*2,500\.00/ })
+        expect(closest).toBeChecked()
+        expect(screen.getByRole('radio', { name: /Older/ })).not.toBeChecked()
+
+        await userEvent.click(screen.getByRole('button', { name: /convert to transfer/i }))
+
+        await waitFor(() => {
+            expect(vi.mocked(axios.post)).toHaveBeenCalledWith(
+                `${getApiBaseUrl()}/api/v1/transactions/tx-edit-001/convert-to-transfer`,
+                { other_account_id: 'acc-002', other_transaction_id: 'tx-other-001' },
+                expect.anything()
+            )
+        })
+        expect(onUpdated).toHaveBeenCalledTimes(1)
+    })
+
+    it('can pair with a different match', async () => {
+        mockGets([candidate(), candidate({ id: 'tx-other-002', payee: 'Older' })])
+        vi.mocked(axios.post).mockResolvedValueOnce({ data: [] })
+        renderEditing()
+
+        await openConvertAndPick()
+        await userEvent.click(await screen.findByRole('radio', { name: /Older/ }))
+        await userEvent.click(screen.getByRole('button', { name: /convert to transfer/i }))
+
+        await waitFor(() => {
+            expect(vi.mocked(axios.post)).toHaveBeenCalledWith(
+                expect.any(String),
+                { other_account_id: 'acc-002', other_transaction_id: 'tx-other-002' },
+                expect.anything()
+            )
+        })
+    })
+
+    it('can still create the other side when none of the matches is right', async () => {
+        mockGets([candidate()])
+        vi.mocked(axios.post).mockResolvedValueOnce({ data: [] })
+        renderEditing()
+
+        await openConvertAndPick()
+        await userEvent.click(await screen.findByRole('radio', { name: /none of these/i }))
+        await userEvent.click(screen.getByRole('button', { name: /convert to transfer/i }))
+
+        await waitFor(() => {
+            expect(vi.mocked(axios.post)).toHaveBeenCalledWith(
+                expect.any(String),
+                { other_account_id: 'acc-002' },
+                expect.anything()
+            )
+        })
+    })
+
+    it('says the other side will be created when nothing matches', async () => {
+        mockGets([])
+        renderEditing()
+
+        await openConvertAndPick()
+
+        expect(await screen.findByText(/no matching transaction on Savings/i)).toBeInTheDocument()
+        expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+    })
+
+    it('warns when it could not look for a match', async () => {
+        mockGets([])
+        vi.mocked(axios.get).mockImplementation(async (url: string) => {
+            if (url.includes('/transfer-candidates')) throw new Error('network error')
+            if (url.endsWith('/accounts')) {
+                return { data: [makeAccount(), makeAccount({ id: 'acc-002', name: 'Savings' })] }
+            }
+            return { data: [] }
+        })
+        renderEditing()
+
+        await openConvertAndPick()
+
+        expect(await screen.findByText(/couldn't check savings/i)).toBeInTheDocument()
+    })
+
     it('pre-selects the account when defaultAccountId is provided', async () => {
         vi.mocked(axios.get)
             .mockResolvedValueOnce({

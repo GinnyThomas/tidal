@@ -257,6 +257,12 @@ class ConvertToTransferRequest(BaseModel):
     keeping its id, dedup_hash, and external_id. Only other_account_id is
     needed: direction (debit vs credit) is inferred from the transaction's
     current type.
+
+    other_transaction_id (optional): when the other side was imported too
+    (e.g. both accounts' CSVs), pair this row with that existing row on
+    other_account_id instead of creating a new leg. It must be one of
+    GET /{id}/transfer-candidates.
     """
 
     other_account_id: uuid.UUID
+    other_transaction_id: Optional[uuid.UUID] = None

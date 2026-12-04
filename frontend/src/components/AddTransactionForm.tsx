@@ -26,10 +26,13 @@ import { sortCategoriesByName } from '../lib/categories'
 import CategoryCombobox from './CategoryCombobox'
 import { getApiBaseUrl } from '../lib/api'
 import { CURRENCIES } from '../lib/currencies'
+import { fmtAmount } from '../lib/formatting'
 
 type Account = { id: string; name: string; currency: string }
 type Category = { id: string; name: string; parent_category_id?: string | null }
 type PromotionOption = { id: string; name: string }
+// A row on the other account that could be the other side of a transfer.
+type TransferCandidate = { id: string; date: string; payee: string | null; amount: string; currency: string }
 
 // The subset of Transaction fields needed to pre-populate the form in edit mode.
 type SplitRow = {
@@ -126,6 +129,42 @@ function AddTransactionForm({ onTransactionAdded, editingTransaction, onTransact
     const [convertError, setConvertError] = useState<string | null>(null)
     const [isConverting, setIsConverting] = useState(false)
 
+    // When both sides were imported (e.g. CSVs from both banks), the other side
+    // already exists: pair with it rather than create a third row. Rows on the
+    // chosen account that could be the other side, closest date first;
+    // null while looking. matchId '' = none of them (create the other side).
+    const [transferCandidates, setTransferCandidates] = useState<TransferCandidate[] | null>(null)
+    const [candidatesFailed, setCandidatesFailed] = useState(false)
+    const [matchId, setMatchId] = useState('')
+    const editingId = editingTransaction?.id
+    const otherAccountName = accounts.find(a => a.id === convertOtherAccountId)?.name ?? 'that account'
+
+    useEffect(() => {
+        if (!editingId || !convertOtherAccountId) return
+        // A later account choice replaces this lookup, so drop a late answer.
+        let ignore = false
+        setTransferCandidates(null)
+        setCandidatesFailed(false)
+        setMatchId('')
+        const token = localStorage.getItem('access_token')
+        const query = new URLSearchParams({ other_account_id: convertOtherAccountId })
+        axios.get<TransferCandidate[]>(
+            `${getApiBaseUrl()}/api/v1/transactions/${editingId}/transfer-candidates?${query}`,
+            { headers: { Authorization: `Bearer ${token}` } }
+        ).then((res) => {
+            if (ignore) return
+            setTransferCandidates(res.data)
+            // Default to the closest match: if the other side was imported,
+            // creating another leg would duplicate it.
+            setMatchId(res.data[0]?.id ?? '')
+        }).catch(() => {
+            if (ignore) return
+            setTransferCandidates([])
+            setCandidatesFailed(true)
+        })
+        return () => { ignore = true }
+    }, [editingId, convertOtherAccountId])
+
     const handleConvertToTransfer = async () => {
         if (!editingTransaction || !convertOtherAccountId || isConverting) return
         setIsConverting(true)
@@ -134,7 +173,9 @@ function AddTransactionForm({ onTransactionAdded, editingTransaction, onTransact
         try {
             await axios.post(
                 `${getApiBaseUrl()}/api/v1/transactions/${editingTransaction.id}/convert-to-transfer`,
-                { other_account_id: convertOtherAccountId },
+                matchId
+                    ? { other_account_id: convertOtherAccountId, other_transaction_id: matchId }
+                    : { other_account_id: convertOtherAccountId },
                 { headers: { Authorization: `Bearer ${token}` } }
             )
             onTransactionUpdated?.()
@@ -279,7 +320,7 @@ function AddTransactionForm({ onTransactionAdded, editingTransaction, onTransact
                         <div className="space-y-3">
                             <p className="text-sm text-slate-300">
                                 Convert this {editingTransaction!.transaction_type} into a transfer.
-                                The other leg will be created on:
+                                The other side is on:
                             </p>
                             <select
                                 value={convertOtherAccountId}
@@ -294,6 +335,47 @@ function AddTransactionForm({ onTransactionAdded, editingTransaction, onTransact
                                         <option key={a.id} value={a.id}>{a.name}</option>
                                     ))}
                             </select>
+                            {convertOtherAccountId && transferCandidates === null && (
+                                <p className="text-sm text-slate-400">
+                                    Looking for the other side on {otherAccountName}…
+                                </p>
+                            )}
+                            {convertOtherAccountId && transferCandidates !== null && transferCandidates.length > 0 && (
+                                <fieldset className="space-y-1.5">
+                                    <legend className="text-sm text-slate-300 mb-1.5">
+                                        Already imported? Pair it with:
+                                    </legend>
+                                    {transferCandidates.map(c => (
+                                        <label key={c.id} className="flex items-center gap-2 text-sm text-slate-200 cursor-pointer">
+                                            <input
+                                                type="radio"
+                                                name="transferMatch"
+                                                value={c.id}
+                                                checked={matchId === c.id}
+                                                onChange={() => setMatchId(c.id)}
+                                            />
+                                            {c.date} · {c.payee ?? 'No payee'} · {fmtAmount(c.amount)} {c.currency}
+                                        </label>
+                                    ))}
+                                    <label className="flex items-center gap-2 text-sm text-slate-400 cursor-pointer">
+                                        <input
+                                            type="radio"
+                                            name="transferMatch"
+                                            value=""
+                                            checked={matchId === ''}
+                                            onChange={() => setMatchId('')}
+                                        />
+                                        None of these: create the other side
+                                    </label>
+                                </fieldset>
+                            )}
+                            {convertOtherAccountId && transferCandidates !== null && transferCandidates.length === 0 && (
+                                <p className="text-sm text-slate-400">
+                                    {candidatesFailed
+                                        ? `Couldn't check ${otherAccountName} for a matching transaction. Converting will create the other side.`
+                                        : `No matching transaction on ${otherAccountName}: the other side will be created.`}
+                                </p>
+                            )}
                             {convertError && (
                                 <p className="text-coral-400 text-sm">{convertError}</p>
                             )}
@@ -301,7 +383,7 @@ function AddTransactionForm({ onTransactionAdded, editingTransaction, onTransact
                                 <button
                                     type="button"
                                     onClick={handleConvertToTransfer}
-                                    disabled={!convertOtherAccountId || isConverting}
+                                    disabled={!convertOtherAccountId || transferCandidates === null || isConverting}
                                     className="btn-primary text-sm cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                                 >
                                     {isConverting ? 'Converting…' : 'Convert to Transfer'}

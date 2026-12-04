@@ -254,7 +254,10 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 - Category assignment during review (per row or bulk-apply to selected rows);
   unknown/unowned category_ids → 404 listing all bad ids
 - "Convert to Transfer" turns a mis-classified imported row into a transfer leg,
-  keeping its dedup history
+  keeping its dedup history. If the other side was imported too, it pairs the two rows
+  (`other_transaction_id`) instead of creating a leg: `GET /transactions/{id}/transfer-candidates`
+  = opposite type, same amount + currency, within `TRANSFER_MATCH_WINDOW_DAYS` (7), unsplit,
+  unlinked, closest date first. The form picks the closest by default; "None of these" creates
 - Robustness: malformed rows skipped (not whole file), Unicode minus handled,
   payees > 100 chars truncated with full text in note, Santander "PAGO MOVIL EN" /
   "COMPRA" prefixes stripped, currency follows the selected account

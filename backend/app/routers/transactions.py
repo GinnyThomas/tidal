@@ -40,7 +40,7 @@
 
 import uuid
 import math
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 from app.services.dedup import compute_dedup_hash
@@ -51,7 +51,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import exists, func, or_
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, aliased, selectinload
 from sqlalchemy.sql.expression import asc, desc
 
 from app.database import get_db
@@ -328,6 +328,114 @@ def create_transfer(
     return [_build_tx_response(debit, None), _build_tx_response(credit, None)]
 
 
+# How far apart the two sides of a transfer may be booked. Banks don't book
+# both sides the same day (e.g. a credit card payment lands a few days after
+# it leaves the current account). The amount must match exactly, so a
+# generous window rarely offers a wrong row.
+TRANSFER_MATCH_WINDOW_DAYS = 7
+
+
+def _get_convertible_transaction(
+    transaction_id: uuid.UUID, user_id: uuid.UUID, db: Session
+) -> Transaction:
+    """The transaction to convert: a plain, unlinked expense or income, else 422."""
+    transaction = _get_transaction_or_404(transaction_id, user_id, db)
+    if transaction.transaction_type not in ("expense", "income"):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Only expense or income transactions can be converted to a transfer.",
+        )
+    if transaction.is_split:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Split transactions cannot be converted to a transfer.",
+        )
+    if transaction.parent_transaction_id is not None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="This transaction is already linked to another transaction.",
+        )
+    return transaction
+
+
+def _get_other_account(
+    account_id: uuid.UUID, transaction: Transaction, user_id: uuid.UUID, db: Session
+) -> Account:
+    """The account on the other side: the user's, and not the transaction's own."""
+    other_account = _get_account_or_404(account_id, user_id, db)
+    if other_account.id == transaction.account_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="The other account must be different from the transaction's account.",
+        )
+    return other_account
+
+
+def _transfer_candidates_query(source: Transaction, other_account_id: uuid.UUID, db: Session):
+    """
+    Rows on other_account_id that could be the other side of `source`:
+    the opposite type (money out ↔ money in), same amount and currency,
+    booked within TRANSFER_MATCH_WINDOW_DAYS, not split, and not linked to
+    another transaction either way (no parent, and nothing such as a refund
+    pointing at it).
+    """
+    opposite_type = "income" if source.transaction_type == "expense" else "expense"
+    window = timedelta(days=TRANSFER_MATCH_WINDOW_DAYS)
+    child = aliased(Transaction)
+    has_children = exists().where(
+        child.parent_transaction_id == Transaction.id,
+        child.deleted_at.is_(None),
+    )
+    return db.query(Transaction).filter(
+        Transaction.user_id == source.user_id,
+        Transaction.account_id == other_account_id,
+        Transaction.deleted_at.is_(None),
+        Transaction.transaction_type == opposite_type,
+        Transaction.amount == source.amount,
+        Transaction.currency == source.currency,
+        Transaction.date >= source.date - window,
+        Transaction.date <= source.date + window,
+        Transaction.is_split.is_(False),
+        Transaction.parent_transaction_id.is_(None),
+        ~has_children,
+    )
+
+
+def _make_transfer_leg(tx: Transaction) -> None:
+    """Relabel a row as a transfer leg. Its account, amount and date stay."""
+    tx.transaction_type = "transfer"
+    tx.category_id = None
+    # A transfer between the user's own accounts isn't a promotion payment —
+    # create_transfer() never sets promotion_id on either leg, so a converted
+    # row must match. Otherwise _compute_fields() in promotions.py (which
+    # sums total_paid by promotion_id across all transaction_types) would
+    # keep counting this row after it stops being a real payment.
+    tx.promotion_id = None
+
+
+@router.get(
+    "/{transaction_id}/transfer-candidates",
+    response_model=list[TransactionResponse],
+)
+def list_transfer_candidates(
+    transaction_id: uuid.UUID,
+    other_account_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[dict]:
+    """
+    Existing rows on other_account_id that could be the other side of this
+    transaction, closest date first. Used by "convert to transfer" when both
+    sides were imported, so the user pairs them instead of creating a third row.
+    Same 422/404 rules as convert-to-transfer.
+    """
+    transaction = _get_convertible_transaction(transaction_id, current_user.id, db)
+    _get_other_account(other_account_id, transaction, current_user.id, db)
+    candidates = _transfer_candidates_query(transaction, other_account_id, db).all()
+    candidates.sort(key=lambda t: (abs((t.date - transaction.date).days), t.date))
+    return [_build_tx_response(t, None) for t in candidates]
+
+
 @router.post(
     "/{transaction_id}/convert-to-transfer",
     response_model=list[TransactionResponse],
@@ -361,44 +469,50 @@ def convert_to_transfer(
 
     Rejects (422) transfers, refunds, and split transactions — none of these
     have a single unambiguous "other side" to convert against.
+
+    With other_transaction_id (both sides were imported): no row is created.
+    That existing row on other_account_id becomes the other leg instead, and
+    keeps its own id, date, dedup_hash and external_id too. It must pass the
+    same rules as GET /{id}/transfer-candidates, else 422.
     """
-    transaction = _get_transaction_or_404(transaction_id, current_user.id, db)
+    transaction = _get_convertible_transaction(transaction_id, current_user.id, db)
+    other_account = _get_other_account(convert_in.other_account_id, transaction, current_user.id, db)
 
-    if transaction.transaction_type not in ("expense", "income"):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Only expense or income transactions can be converted to a transfer.",
+    matched: Transaction | None = None
+    if convert_in.other_transaction_id is not None:
+        # 404 first for a row that isn't this user's, like every other lookup
+        _get_transaction_or_404(convert_in.other_transaction_id, current_user.id, db)
+        matched = (
+            _transfer_candidates_query(transaction, other_account.id, db)
+            .filter(Transaction.id == convert_in.other_transaction_id)
+            .first()
         )
-    if transaction.is_split:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Split transactions cannot be converted to a transfer.",
-        )
-    if transaction.parent_transaction_id is not None:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="This transaction is already linked to another transaction.",
-        )
-
-    other_account = _get_account_or_404(convert_in.other_account_id, current_user.id, db)
-    if other_account.id == transaction.account_id:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="The other account must be different from the transaction's account.",
-        )
+        if matched is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="That transaction can't be the other side of this transfer.",
+            )
 
     # Capture direction before mutating transaction_type below.
     original_type = transaction.transaction_type
 
-    transaction.transaction_type = "transfer"
-    transaction.category_id = None
-    # A transfer between the user's own accounts isn't a promotion payment —
-    # create_transfer() never sets promotion_id on either leg, so a converted
-    # row must match. Otherwise _compute_fields() in promotions.py (which
-    # sums total_paid by promotion_id across all transaction_types) would
-    # keep counting this row after it stops being a real payment.
-    transaction.promotion_id = None
+    _make_transfer_leg(transaction)
+    # Existing behaviour for the converted row: always cleared.
     transaction.status = "cleared"
+
+    if matched is not None:
+        _make_transfer_leg(matched)
+        if matched.status == "pending":
+            matched.status = "cleared"
+        # The debit (money out) leg is the parent, as in create_transfer().
+        if original_type == "expense":
+            matched.parent_transaction_id = transaction.id
+        else:
+            transaction.parent_transaction_id = matched.id
+        db.commit()
+        db.refresh(transaction)
+        db.refresh(matched)
+        return [_build_tx_response(transaction, None), _build_tx_response(matched, None)]
 
     if original_type == "expense":
         # transaction becomes the debit (from) leg — parent_transaction_id
