@@ -33,6 +33,7 @@ from typing import Literal
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Query, Session
 
+from app.database import is_lock_contention
 from app.models.account import Account
 from app.models.bank_connection import BankAccountLink, BankConnection
 from app.services.bank_feeds.provider import BankFeedError, BankFeedProvider
@@ -107,16 +108,6 @@ def _lock_link(db: Session, link: BankAccountLink) -> BankAccountLink:
     return lock_link_query(db, link.id).one()
 
 
-# PostgreSQL's SQLSTATE for "could not obtain lock on row" (what NOWAIT raises).
-_LOCK_NOT_AVAILABLE = "55P03"
-
-
-def _is_lock_contention(exc: OperationalError) -> bool:
-    # psycopg2 exposes the SQLSTATE as pgcode. Anything else (a dropped
-    # connection, say) is a real failure, not "another sync is running".
-    return getattr(exc.orig, "pgcode", None) == _LOCK_NOT_AVAILABLE
-
-
 def _record_import_failure(db: Session, link_id, attempted_at: datetime) -> None:
     # Best effort: never hide the original error behind a second one.
     try:
@@ -143,7 +134,7 @@ def sync_account(db: Session, link: BankAccountLink, providers: dict[str, BankFe
         link = _lock_link(db, link)
     except OperationalError as exc:
         db.rollback()
-        if not _is_lock_contention(exc):
+        if not is_lock_contention(exc):
             raise
         raise SyncSkipped("locked", "A sync is already running for this account. Try again in a minute.")
 
