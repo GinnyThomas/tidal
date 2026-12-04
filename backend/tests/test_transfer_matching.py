@@ -281,3 +281,93 @@ def test_match_returns_404_for_other_users_transaction(test_client) -> None:
     theirs = _add(test_client, other_token, other_account, transaction_type="income")
 
     assert _match(test_client, token, expense["id"], savings, theirs["id"]).status_code == 404
+
+
+def test_match_keeps_a_pending_other_side_pending(test_client) -> None:
+    """Pairing only relabels: a row the bank hasn't booked yet stays pending."""
+    token, account_id, _ = _setup(test_client)
+    savings = _create_account(test_client, token, name="Savings")
+    expense = _add(test_client, token, account_id)
+    income = _add(test_client, token, savings, transaction_type="income", status="pending")
+
+    def balances() -> dict[str, str]:
+        accounts = test_client.get("/api/v1/accounts", headers=_auth_headers(token)).json()
+        return {a["id"]: a["calculated_balance"] for a in accounts}
+
+    before = balances()
+    response = _match(test_client, token, expense["id"], savings, income["id"])
+
+    assert response.status_code == 200, response.text
+    credit = next(t for t in response.json() if t["id"] == income["id"])
+    assert credit["status"] == "pending"
+    assert balances() == before
+
+
+def test_candidates_on_the_same_day_come_in_the_order_they_were_added(test_client) -> None:
+    """Same distance, same date: the default pick must not change between loads."""
+    token, account_id, _ = _setup(test_client)
+    savings = _create_account(test_client, token, name="Savings")
+    source = _add(test_client, token, account_id)
+    first = _add(test_client, token, savings, transaction_type="income", payee="First")
+    second = _add(test_client, token, savings, transaction_type="income", payee="Second")
+    third = _add(test_client, token, savings, transaction_type="income", payee="Third")
+
+    response = _candidates(test_client, token, source["id"], savings)
+
+    assert [t["id"] for t in response.json()] == [first["id"], second["id"], third["id"]]
+
+
+# =============================================================================
+# A source with something linked to it (e.g. a refund) can't become a leg:
+# transfer legs find each other through parent_transaction_id, so a refund
+# pointing at a leg would look like a second other side.
+# =============================================================================
+
+
+def _refunded_expense(test_client, token: str, account_id: str) -> dict:
+    expense = _add(test_client, token, account_id)
+    _add(test_client, token, account_id, transaction_type="refund", amount="5.00",
+         parent_transaction_id=expense["id"])
+    return expense
+
+
+def test_convert_rejects_source_with_a_refund(test_client) -> None:
+    token, account_id, _ = _setup(test_client)
+    savings = _create_account(test_client, token, name="Savings")
+    expense = _refunded_expense(test_client, token, account_id)
+
+    response = test_client.post(
+        f"/api/v1/transactions/{expense['id']}/convert-to-transfer",
+        json={"other_account_id": savings},
+        headers=_auth_headers(token),
+    )
+
+    assert response.status_code == 422
+    assert "linked to it" in response.json()["detail"]
+
+
+def test_match_rejects_source_with_a_refund(test_client) -> None:
+    token, account_id, _ = _setup(test_client)
+    savings = _create_account(test_client, token, name="Savings")
+    expense = _refunded_expense(test_client, token, account_id)
+    income = _add(test_client, token, savings, transaction_type="income")
+
+    assert _match(test_client, token, expense["id"], savings, income["id"]).status_code == 422
+    assert _candidates(test_client, token, expense["id"], savings).status_code == 422
+
+
+def test_convert_allows_source_whose_refund_was_deleted(test_client) -> None:
+    token, account_id, _ = _setup(test_client)
+    savings = _create_account(test_client, token, name="Savings")
+    expense = _add(test_client, token, account_id)
+    refund = _add(test_client, token, account_id, transaction_type="refund", amount="5.00",
+                  parent_transaction_id=expense["id"])
+    test_client.delete(f"/api/v1/transactions/{refund['id']}", headers=_auth_headers(token))
+
+    response = test_client.post(
+        f"/api/v1/transactions/{expense['id']}/convert-to-transfer",
+        json={"other_account_id": savings},
+        headers=_auth_headers(token),
+    )
+
+    assert response.status_code == 200, response.text

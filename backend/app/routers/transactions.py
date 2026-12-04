@@ -51,10 +51,11 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import exists, func, or_
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session, aliased, selectinload
 from sqlalchemy.sql.expression import asc, desc
 
-from app.database import get_db
+from app.database import get_db, is_lock_contention
 from app.models.account import Account
 from app.models.category import Category
 from app.models.promotion import Promotion
@@ -335,6 +336,47 @@ def create_transfer(
 TRANSFER_MATCH_WINDOW_DAYS = 7
 
 
+def _has_linked_rows(target_id):
+    """
+    EXISTS: a non-deleted row (such as a refund) points at target_id through
+    parent_transaction_id. Transfer legs find each other that way too, so a
+    row with one can't become a leg: the refund would look like a second
+    other side.
+    """
+    child = aliased(Transaction)
+    return exists().where(
+        child.parent_transaction_id == target_id,
+        child.deleted_at.is_(None),
+    )
+
+
+def _lock_for_convert(db: Session, transaction_ids: list[uuid.UUID]) -> None:
+    """
+    Lock the rows a conversion changes until commit, and re-read them.
+
+    Without it, two conversions could both pass the candidate checks for the
+    same other-side row before either commits, and both pair with it. NOWAIT:
+    the second one gets 409 at once rather than waiting. SQLite (tests)
+    ignores FOR UPDATE; test_transfer_matching_postgres.py checks the real lock.
+    """
+    try:
+        (
+            db.query(Transaction)
+            .filter(Transaction.id.in_(transaction_ids))
+            .with_for_update(nowait=True)
+            .populate_existing()  # re-read: another conversion may just have committed
+            .all()
+        )
+    except OperationalError as exc:
+        db.rollback()
+        if not is_lock_contention(exc):
+            raise
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This transaction is being changed by another request. Try again.",
+        )
+
+
 def _get_convertible_transaction(
     transaction_id: uuid.UUID, user_id: uuid.UUID, db: Session
 ) -> Transaction:
@@ -354,6 +396,11 @@ def _get_convertible_transaction(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="This transaction is already linked to another transaction.",
+        )
+    if db.query(_has_linked_rows(transaction.id)).scalar():
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="This transaction has another transaction (such as a refund) linked to it.",
         )
     return transaction
 
@@ -381,11 +428,6 @@ def _transfer_candidates_query(source: Transaction, other_account_id: uuid.UUID,
     """
     opposite_type = "income" if source.transaction_type == "expense" else "expense"
     window = timedelta(days=TRANSFER_MATCH_WINDOW_DAYS)
-    child = aliased(Transaction)
-    has_children = exists().where(
-        child.parent_transaction_id == Transaction.id,
-        child.deleted_at.is_(None),
-    )
     return db.query(Transaction).filter(
         Transaction.user_id == source.user_id,
         Transaction.account_id == other_account_id,
@@ -397,7 +439,7 @@ def _transfer_candidates_query(source: Transaction, other_account_id: uuid.UUID,
         Transaction.date <= source.date + window,
         Transaction.is_split.is_(False),
         Transaction.parent_transaction_id.is_(None),
-        ~has_children,
+        ~_has_linked_rows(Transaction.id),
     )
 
 
@@ -432,7 +474,9 @@ def list_transfer_candidates(
     transaction = _get_convertible_transaction(transaction_id, current_user.id, db)
     _get_other_account(other_account_id, transaction, current_user.id, db)
     candidates = _transfer_candidates_query(transaction, other_account_id, db).all()
-    candidates.sort(key=lambda t: (abs((t.date - transaction.date).days), t.date))
+    # created_at, then id: rows on the same date keep one order, so the form's
+    # default pick (the first) doesn't change between loads.
+    candidates.sort(key=lambda t: (abs((t.date - transaction.date).days), t.date, t.created_at, str(t.id)))
     return [_build_tx_response(t, None) for t in candidates]
 
 
@@ -472,16 +516,25 @@ def convert_to_transfer(
 
     With other_transaction_id (both sides were imported): no row is created.
     That existing row on other_account_id becomes the other leg instead, and
-    keeps its own id, date, dedup_hash and external_id too. It must pass the
-    same rules as GET /{id}/transfer-candidates, else 422.
+    keeps its own id, date, status, dedup_hash and external_id too. It must
+    pass the same rules as GET /{id}/transfer-candidates, else 422.
+
+    Both rows are locked until commit; 409 if another conversion holds one.
     """
+    # 404 first for a row that isn't this user's, like every other lookup
+    _get_transaction_or_404(transaction_id, current_user.id, db)
+    to_lock = [transaction_id]
+    if convert_in.other_transaction_id is not None:
+        _get_transaction_or_404(convert_in.other_transaction_id, current_user.id, db)
+        to_lock.append(convert_in.other_transaction_id)
+    # Lock before checking, so the checks see what this request will change.
+    _lock_for_convert(db, to_lock)
+
     transaction = _get_convertible_transaction(transaction_id, current_user.id, db)
     other_account = _get_other_account(convert_in.other_account_id, transaction, current_user.id, db)
 
     matched: Transaction | None = None
     if convert_in.other_transaction_id is not None:
-        # 404 first for a row that isn't this user's, like every other lookup
-        _get_transaction_or_404(convert_in.other_transaction_id, current_user.id, db)
         matched = (
             _transfer_candidates_query(transaction, other_account.id, db)
             .filter(Transaction.id == convert_in.other_transaction_id)
@@ -501,9 +554,9 @@ def convert_to_transfer(
     transaction.status = "cleared"
 
     if matched is not None:
+        # Its status stays: pairing only relabels, so a row the bank hasn't
+        # booked yet stays pending (and balances don't move).
         _make_transfer_leg(matched)
-        if matched.status == "pending":
-            matched.status = "cleared"
         # The debit (money out) leg is the parent, as in create_transfer().
         if original_type == "expense":
             matched.parent_transaction_id = transaction.id

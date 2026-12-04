@@ -257,7 +257,12 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
   keeping its dedup history. If the other side was imported too, it pairs the two rows
   (`other_transaction_id`) instead of creating a leg: `GET /transactions/{id}/transfer-candidates`
   = opposite type, same amount + currency, within `TRANSFER_MATCH_WINDOW_DAYS` (7), unsplit,
-  unlinked, closest date first. The form picks the closest by default; "None of these" creates
+  unlinked (no parent, no non-deleted row pointing at it, e.g. a refund — the row being converted
+  must pass that too), closest date first (then oldest added). The form picks the closest by
+  default; "None of these" creates the other leg as before. Pairing keeps the matched row's
+  status (only relabels, balances don't move). Both rows are locked `FOR UPDATE NOWAIT` until
+  commit, so two conversions can't claim the same row: contention → 409. Real lock tested in
+  `test_transfer_matching_postgres.py`
 - Robustness: malformed rows skipped (not whole file), Unicode minus handled,
   payees > 100 chars truncated with full text in note, Santander "PAGO MOVIL EN" /
   "COMPRA" prefixes stripped, currency follows the selected account

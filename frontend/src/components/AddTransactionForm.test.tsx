@@ -603,6 +603,23 @@ describe('AddTransactionForm', () => {
         expect(screen.queryByRole('radio')).not.toBeInTheDocument()
     })
 
+    it('looks again after Cancel, so a reopened form never offers a stale match', async () => {
+        mockGets([candidate()])
+        renderEditing()
+
+        await openConvertAndPick()
+        await screen.findByRole('radio', { name: /To savings/ })
+        await userEvent.click(screen.getByRole('button', { name: /cancel/i }))
+        await userEvent.click(screen.getByText(/actually a transfer/i))
+
+        expect(screen.getByLabelText(/other account for transfer/i)).toHaveValue('')
+        expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+
+        mockGets([])
+        await userEvent.selectOptions(screen.getByLabelText(/other account for transfer/i), 'acc-002')
+        expect(await screen.findByText(/no matching transaction on Savings/i)).toBeInTheDocument()
+    })
+
     it('warns when it could not look for a match', async () => {
         mockGets([])
         vi.mocked(axios.get).mockImplementation(async (url: string) => {

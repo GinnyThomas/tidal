@@ -10,6 +10,7 @@
 from typing import Generator
 
 from sqlalchemy import create_engine
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import settings
@@ -99,3 +100,16 @@ def get_session_factory() -> sessionmaker[Session]:
     Being a dependency means tests can override it with their SQLite factory.
     """
     return SessionLocal
+
+
+# PostgreSQL's SQLSTATE for "could not obtain lock on row" (what NOWAIT raises).
+LOCK_NOT_AVAILABLE = "55P03"
+
+
+def is_lock_contention(exc: OperationalError) -> bool:
+    """True when a FOR UPDATE NOWAIT found the row locked by another session.
+
+    psycopg2 exposes the SQLSTATE as pgcode. Anything else (a dropped
+    connection, say) is a real failure, not contention.
+    """
+    return getattr(exc.orig, "pgcode", None) == LOCK_NOT_AVAILABLE

@@ -165,6 +165,17 @@ function AddTransactionForm({ onTransactionAdded, editingTransaction, onTransact
         return () => { ignore = true }
     }, [editingId, convertOtherAccountId])
 
+    // Cancel forgets the chosen account and its matches: reopening looks again,
+    // so a row paired or deleted meanwhile is never offered.
+    const handleCancelConvert = () => {
+        setShowConvertToTransfer(false)
+        setConvertError(null)
+        setConvertOtherAccountId('')
+        setTransferCandidates(null)
+        setCandidatesFailed(false)
+        setMatchId('')
+    }
+
     const handleConvertToTransfer = async () => {
         if (!editingTransaction || !convertOtherAccountId || isConverting) return
         setIsConverting(true)
@@ -390,7 +401,7 @@ function AddTransactionForm({ onTransactionAdded, editingTransaction, onTransact
                                 </button>
                                 <button
                                     type="button"
-                                    onClick={() => { setShowConvertToTransfer(false); setConvertError(null) }}
+                                    onClick={handleCancelConvert}
                                     className="btn-secondary text-sm cursor-pointer"
                                 >
                                     Cancel
