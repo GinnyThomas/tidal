@@ -306,6 +306,47 @@ describe('TransactionsPage', () => {
         })
     })
 
+    it('sends uncategorised=true (and no category_id) for the Uncategorised filter', async () => {
+        mockFetch([], [], [makeCategory({ id: 'cat-001', name: 'Groceries' })])
+        vi.mocked(axios.get)
+            .mockResolvedValueOnce({ data: paginate([]) })
+
+        render(<MemoryRouter><TransactionsPage /></MemoryRouter>)
+
+        await screen.findByText(/no transactions/i)
+
+        await userEvent.selectOptions(screen.getByLabelText(/filter by category/i), 'Uncategorised')
+
+        await waitFor(() => {
+            const calls = vi.mocked(axios.get).mock.calls
+            const txCall = calls.find(
+                ([url, config]) =>
+                    String(url).includes('/api/v1/transactions') &&
+                    (config as { params?: Record<string, string> })?.params?.uncategorised === 'true'
+            )
+            expect(txCall).toBeDefined()
+            const params = (txCall![1] as { params: Record<string, string> }).params
+            expect(params.category_id).toBeUndefined()
+        })
+        expect(screen.getByText('Filtered by:')).toBeInTheDocument()
+    })
+
+    it('pre-selects the Uncategorised filter when ?uncategorised=true is in the URL', async () => {
+        mockFetch([], [], [makeCategory({ id: 'cat-001', name: 'Groceries' })])
+
+        render(
+            <MemoryRouter initialEntries={['/transactions?uncategorised=true']}>
+                <TransactionsPage />
+            </MemoryRouter>
+        )
+
+        await screen.findByText(/no transactions/i)
+
+        const txCall = vi.mocked(axios.get).mock.calls.find(([url]) => String(url).includes('/api/v1/transactions'))
+        expect((txCall![1] as { params: Record<string, string> }).params.uncategorised).toBe('true')
+        expect(screen.getByLabelText(/filter by category/i)).toHaveDisplayValue('Uncategorised')
+    })
+
     it('pre-selects the category filter when ?category_id is in the URL', async () => {
         mockFetch([], [], [makeCategory({ id: 'cat-001', name: 'Groceries' })])
 

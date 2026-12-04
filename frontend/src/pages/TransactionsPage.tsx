@@ -36,6 +36,7 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import Layout from '../components/Layout'
 import AddTransactionForm from '../components/AddTransactionForm'
+import ApplyCategoryToSimilar from '../components/ApplyCategoryToSimilar'
 import AddTransferForm from '../components/AddTransferForm'
 import TransactionTotals from '../components/TransactionTotals'
 import type { Totals } from '../components/TransactionTotals'
@@ -94,6 +95,10 @@ type Category = {
     name: string
     parent_category_id: string | null
 }
+
+// Category filter value meaning "no category yet" (sent as ?uncategorised=true,
+// never as a category_id). Not a UUID, so it can't clash with a real category.
+const UNCATEGORISED = 'uncategorised'
 
 // --- Status cycle ---
 // pending -> cleared -> reconciled -> pending.
@@ -199,7 +204,9 @@ function TransactionsPage() {
     )
     // Initialise from URL — '' means no filter
     const [filterCategoryId, setFilterCategoryId] = useState(
-        () => searchParams.get('category_id') ?? ''
+        () => searchParams.get('uncategorised') === 'true'
+            ? UNCATEGORISED
+            : searchParams.get('category_id') ?? ''
     )
     // Initialise from URL — '' means no filter
     const [filterStatus, setFilterStatus] = useState(
@@ -209,6 +216,10 @@ function TransactionsPage() {
     const [showTransferForm, setShowTransferForm] = useState(false)
     const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null)
     const [editingTransfer, setEditingTransfer] = useState<Transaction | null>(null)
+    // The transaction just saved, so ApplyCategoryToSimilar can offer its
+    // category to the other uncategorised ones from the same payee. `n` changes
+    // on every save, remounting the prompt even when the same row is re-edited.
+    const [justEdited, setJustEdited] = useState<{ id: string; payee: string | null; n: number } | null>(null)
     const editFormRef = useRef<HTMLDivElement>(null)
     // Incrementing refreshKey re-triggers the effect without changing filters.
     const [refreshKey, setRefreshKey] = useState(0)
@@ -310,7 +321,8 @@ function TransactionsPage() {
 
         const params: Record<string, string> = {}
         if (filterAccountId) params.account_id = filterAccountId
-        if (filterCategoryId) params.category_id = filterCategoryId
+        if (filterCategoryId === UNCATEGORISED) params.uncategorised = 'true'
+        else if (filterCategoryId) params.category_id = filterCategoryId
         if (filterStatus) params.status = filterStatus
         if (dateFrom) params.date_from = dateFrom
         if (dateTo) params.date_to = dateTo
@@ -339,7 +351,9 @@ function TransactionsPage() {
     const accountById = new Map(accounts.map(a => [a.id, a.name]))
 
     // Find the active filter category name for the badge (if filter is set).
-    const filterCategoryName = filterCategoryId
+    const filterCategoryName = filterCategoryId === UNCATEGORISED
+        ? 'Uncategorised'
+        : filterCategoryId
         ? (categories.find(c => c.id === filterCategoryId)?.name ?? filterCategoryId)
         : ''
 
@@ -353,6 +367,7 @@ function TransactionsPage() {
     }
 
     const handleEditTransaction = (tx: Transaction) => {
+        setJustEdited(null)
         if (tx.transaction_type === 'transfer') {
             setEditingTransfer(tx)
             setEditingTransaction(null)
@@ -366,6 +381,10 @@ function TransactionsPage() {
     }
 
     const handleTransactionUpdated = () => {
+        if (editingTransaction) {
+            const { id, payee } = editingTransaction
+            setJustEdited(prev => ({ id, payee, n: (prev?.n ?? 0) + 1 }))
+        }
         setEditingTransaction(null)
         setEditingTransfer(null)
         setRefreshKey(k => k + 1)
@@ -517,6 +536,19 @@ function TransactionsPage() {
                     )}
                 </div>
 
+                {justEdited && (
+                    <ApplyCategoryToSimilar
+                        key={`${justEdited.id}-${justEdited.n}`}
+                        transactionId={justEdited.id}
+                        payee={justEdited.payee}
+                        onApplied={() => {
+                            setRefreshKey(k => k + 1)
+                            annualPlanCache.clear()
+                        }}
+                        onDismiss={() => setJustEdited(null)}
+                    />
+                )}
+
                 {/* Date filter bar */}
                 <div className="flex flex-wrap items-center gap-2 mb-4">
                     {([
@@ -625,6 +657,7 @@ function TransactionsPage() {
                             className="input-base"
                         >
                             <option value="">All categories</option>
+                            <option value={UNCATEGORISED}>Uncategorised</option>
                             {categories.map(c => (
                                 <option key={c.id} value={c.id}>{c.name}</option>
                             ))}
@@ -666,9 +699,10 @@ function TransactionsPage() {
                             onClick={() => {
                                 setFilterCategoryId('')
                                 setPage(1)
-                                // Remove category_id from URL, keep status if set
+                                // Remove the category filter from the URL, keep status if set
                                 const next = new URLSearchParams(searchParams)
                                 next.delete('category_id')
+                                next.delete('uncategorised')
                                 setSearchParams(next)
                             }}
                             className="text-slate-400 hover:text-white transition-colors cursor-pointer text-sm leading-none"

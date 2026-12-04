@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.models.account import Account
 from app.models.transaction import Transaction
+from app.services.category_suggestions import SuggestionKey, normalise_payee, suggest_categories
 from app.services.dedup import compute_dedup_hash
 
 
@@ -35,11 +36,18 @@ class ImportRow:
     category_id: uuid.UUID | None = None
 
 
+def _transaction_type(amount: Decimal) -> str:
+    # TODO(refunds): banks give no refund signal — all positive amounts
+    # become 'income'. Revisit as part of the refunds refactor.
+    return "income" if amount > 0 else "expense"
+
+
 def import_rows(
     db: Session,
     user_id: uuid.UUID,
     account: Account,
     rows: list[ImportRow],
+    suggest_categories_from_history: bool = False,
 ) -> dict:
     """
     Creates a transaction per row, skipping duplicates, in one DB transaction.
@@ -51,6 +59,11 @@ def import_rows(
         on the same account, the row is skipped.
 
     Currency is always taken from the account. All rows become status='cleared'.
+
+    suggest_categories_from_history: rows without a category_id get the one the
+    user last gave the same payee (see services/category_suggestions.py). Bank
+    sync turns it on; CSV import doesn't, because its review step already
+    pre-filled suggestions and a row sent without one is the user's choice.
     Returns {"created", "skipped_duplicates", "skipped_rows"}.
     """
     # Fetch existing external_ids and hashes for this account in one query each.
@@ -68,6 +81,13 @@ def import_rows(
             Transaction.deleted_at.is_(None),
         ).all()
     }
+
+    suggestions: dict[SuggestionKey, uuid.UUID] = {}
+    if suggest_categories_from_history:
+        suggestions = suggest_categories(db, user_id, (
+            (normalise_payee(row.payee), _transaction_type(row.amount))
+            for row in rows if row.category_id is None
+        ))
 
     created = 0
     skipped = 0
@@ -103,13 +123,13 @@ def import_rows(
         new_transactions.append(Transaction(
             user_id=user_id,
             account_id=account.id,
-            category_id=row.category_id,
+            category_id=row.category_id or suggestions.get(
+                (normalise_payee(row.payee), _transaction_type(row.amount))
+            ),
             date=row.date,
             amount=amount,
             currency=account.currency,
-            # TODO(refunds): banks give no refund signal — all positive
-            # amounts become 'income'. Revisit as part of the refunds refactor.
-            transaction_type="income" if row.amount > 0 else "expense",
+            transaction_type=_transaction_type(row.amount),
             status="cleared",
             payee=row.payee,
             note=row.notes,
