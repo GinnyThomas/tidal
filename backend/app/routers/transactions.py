@@ -45,6 +45,11 @@ from typing import Optional
 
 from app.services.dedup import compute_dedup_hash
 from app.services.importer import ImportRow, import_rows
+from app.services.category_suggestions import (
+    find_similar_uncategorised,
+    normalise_payee,
+    suggest_categories,
+)
 
 from collections import defaultdict
 from decimal import Decimal
@@ -62,7 +67,11 @@ from app.models.transaction import Transaction
 from app.models.transaction_split import TransactionSplit
 from app.models.user import User
 from app.schemas.transaction import (
+    ApplyCategoryToSimilarResponse,
+    CategorySuggestionsRequest,
+    CategorySuggestionsResponse,
     ConvertToTransferRequest,
+    SimilarUncategorisedResponse,
     CurrencyAmount,
     PaginatedTransactions,
     TransactionCreate,
@@ -517,6 +526,70 @@ def import_transactions(
 
 
 @router.post(
+    "/category-suggestions",
+    response_model=CategorySuggestionsResponse,
+)
+def category_suggestions(
+    request: CategorySuggestionsRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    """
+    Suggests a category per item from the user's own history: the category
+    they last gave the same payee (normalised) and type. Used to pre-fill the
+    CSV import review step, where each suggestion can still be changed.
+    """
+    keys = [(normalise_payee(item.payee), item.transaction_type.value) for item in request.items]
+    found = suggest_categories(db, current_user.id, keys)
+    return {"suggestions": [found.get(key) for key in keys]}
+
+
+@router.get(
+    "/{transaction_id}/similar-uncategorised",
+    response_model=SimilarUncategorisedResponse,
+)
+def similar_uncategorised(
+    transaction_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    """
+    How many other uncategorised transactions share this one's payee and type
+    — what "Apply to similar" would change. 0 if this one has no category.
+    """
+    source = _get_transaction_or_404(transaction_id, current_user.id, db)
+    similar = find_similar_uncategorised(db, source)
+    category_name = None
+    if similar:
+        category = db.get(Category, source.category_id)
+        category_name = category.name if category else None
+    return {"count": len(similar), "category_name": category_name}
+
+
+@router.post(
+    "/{transaction_id}/apply-category-to-similar",
+    response_model=ApplyCategoryToSimilarResponse,
+)
+def apply_category_to_similar(
+    transaction_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    """
+    Gives this transaction's category to every other uncategorised transaction
+    with the same payee and type. Never touches one that already has a
+    category, so it can't undo a choice the user made.
+    """
+    source = _get_transaction_or_404(transaction_id, current_user.id, db)
+    similar = find_similar_uncategorised(db, source)
+    for tx in similar:
+        tx.category_id = source.category_id
+    if similar:
+        db.commit()
+    return {"updated": len(similar)}
+
+
+@router.post(
     "",
     response_model=TransactionResponse,
     status_code=status.HTTP_201_CREATED,
@@ -650,6 +723,7 @@ def list_transactions(
     sort_by: str = Query(default="date"),
     sort_dir: str = Query(default="desc"),
     search: Optional[str] = Query(default=None),
+    uncategorised: bool = Query(default=False),
 ) -> dict:
     """
     Returns paginated, non-deleted transactions for the current user.
@@ -671,6 +745,9 @@ def list_transactions(
                     category_name, account_name. Default: date.
       sort_dir    — sort direction: asc or desc. Default: desc.
       search      — case-insensitive substring match against payee and note.
+      uncategorised — only transactions still needing a category: no
+                    category, not split, not a transfer (transfers never
+                    have one).
     """
     query = db.query(Transaction).filter(
         Transaction.user_id == current_user.id,
@@ -691,6 +768,13 @@ def list_transactions(
                     TransactionSplit.category_id == category_id,
                 )
             )
+        )
+
+    if uncategorised:
+        query = query.filter(
+            Transaction.category_id.is_(None),
+            Transaction.is_split.is_(False),
+            Transaction.transaction_type != "transfer",
         )
 
     if status is not None:

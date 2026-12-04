@@ -42,6 +42,9 @@ type ClassifiedRow = ParsedRow & {
   // '' means uncategorised — assigned during the review step (per-row or
   // via "bulk assign") so the user doesn't have to edit every row afterwards.
   categoryId: string
+  // The category the user's history suggested for this payee ('' = none).
+  // While categoryId still equals it, the row shows a "suggested" marker.
+  suggestedCategoryId: string
 }
 
 type Step = 'pick' | 'mapping' | 'review' | 'done'
@@ -433,7 +436,7 @@ export default function ImportCsvPage() {
         if (row.externalId) {
           if (existingExtIds.has(row.externalId) || batchExtIds.has(row.externalId)) {
             batchExtIds.add(row.externalId)
-            classified.push({ ...row, status: 'definite_duplicate', included: false, categoryId: '' })
+            classified.push({ ...row, status: 'definite_duplicate', included: false, categoryId: '', suggestedCategoryId: '' })
             continue
           }
           batchExtIds.add(row.externalId)
@@ -443,7 +446,7 @@ export default function ImportCsvPage() {
 
         if (existingHashes.has(hash) || batchHashes.has(hash)) {
           batchHashes.add(hash)
-          classified.push({ ...row, status: 'definite_duplicate', included: false, categoryId: '' })
+          classified.push({ ...row, status: 'definite_duplicate', included: false, categoryId: '', suggestedCategoryId: '' })
           continue
         }
         batchHashes.add(hash)
@@ -455,21 +458,24 @@ export default function ImportCsvPage() {
           classified.some(c => c.status !== 'definite_duplicate' && isFuzzyDup(c, row))
 
         if (possibleDup) {
-          classified.push({ ...row, status: 'possible_duplicate', included: false, categoryId: '' })
+          classified.push({ ...row, status: 'possible_duplicate', included: false, categoryId: '', suggestedCategoryId: '' })
           continue
         }
 
-        classified.push({ ...row, status: 'new', included: true, categoryId: '' })
+        classified.push({ ...row, status: 'new', included: true, categoryId: '', suggestedCategoryId: '' })
       }
 
       setClassifiedRows(classified)
+      void prefillSuggestedCategories(classified)
     } catch {
       // If the duplicate-check fetch fails, let the user proceed but warn them.
       // Mark all rows as new so the import button is available.
       setDedupError(
         'Could not check for duplicates — please review carefully before importing.',
       )
-      setClassifiedRows(rows.map(row => ({ ...row, status: 'new' as const, included: true, categoryId: '' })))
+      const fallback = rows.map(row => ({ ...row, status: 'new' as const, included: true, categoryId: '', suggestedCategoryId: '' }))
+      setClassifiedRows(fallback)
+      void prefillSuggestedCategories(fallback)
     } finally {
       setDedupLoading(false)
     }
@@ -499,6 +505,37 @@ export default function ImportCsvPage() {
     setClassifiedRows(prev =>
       prev.map((r, i) => i === index ? { ...r, included: !r.included } : r),
     )
+  }
+
+  // Pre-fills each row's category from the user's history: the category they
+  // last gave the same payee (backend: services/category_suggestions.py).
+  // Runs after the review table is shown, so a slow or failed request never
+  // blocks the import — rows simply stay uncategorised. Only rows the user
+  // hasn't picked a category for yet are filled in.
+  async function prefillSuggestedCategories(rows: ClassifiedRow[]) {
+    if (rows.length === 0) return
+    try {
+      const resp = await axios.post(
+        `${getApiBaseUrl()}/api/v1/transactions/category-suggestions`,
+        {
+          items: rows.map(r => ({
+            payee: r.payee,
+            // Same rule as the import: positive = money in (TODO(refunds)).
+            transaction_type: parseFloat(r.amount) > 0 ? 'income' : 'expense',
+          })),
+        },
+        { headers: authHeaders() },
+      )
+      const suggestions: unknown = resp.data?.suggestions
+      if (!Array.isArray(suggestions) || suggestions.length !== rows.length) return
+      setClassifiedRows(prev => prev.map((r, i) => {
+        const suggested = suggestions[i]
+        if (typeof suggested !== 'string' || r.categoryId !== '') return r
+        return { ...r, categoryId: suggested, suggestedCategoryId: suggested }
+      }))
+    } catch {
+      // Suggestions are a convenience: carry on without them.
+    }
   }
 
   function setRowCategory(index: number, categoryId: string) {
@@ -758,6 +795,14 @@ export default function ImportCsvPage() {
                                 <option key={opt.id} value={opt.id}>{opt.label}</option>
                               ))}
                             </select>
+                            {row.suggestedCategoryId !== '' && row.categoryId === row.suggestedCategoryId && (
+                              <span
+                                className="ml-1 text-xs text-ocean-400"
+                                title="Category you last used for this payee"
+                              >
+                                suggested
+                              </span>
+                            )}
                           </td>
                           <td className="px-2 py-1 text-center">
                             {row.status === 'new' && <span className="text-success">New</span>}

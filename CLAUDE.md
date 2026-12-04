@@ -42,9 +42,9 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 
 ---
 
-## All Phases Complete — 903 Tests
+## All Phases Complete — 1033 Tests
 
-**390 backend (+12 Postgres-only, skipped locally) · 513 frontend · 903 total**
+**421 backend (+12 Postgres-only, skipped locally) · 612 frontend · 1033 total**
 
 - ✅ Phase 0-7: Walking skeleton through Reallocation
 - ✅ Phase 8: Styling, mobile, demo account, annual view, drill-downs
@@ -56,6 +56,7 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 - ✅ CSV import (bank templates, dedup, category assignment, convert to transfer)
 - ✅ Year-end rollover (copy budgets to next year, carry closing → opening balance)
 - ✅ Password reset (forgot-password email via Resend, single-use hashed tokens)
+- ✅ Categories from payee history (bank sync auto-fills, CSV review pre-fills, apply to similar)
 - 🚧 Bank feeds, step 1 of 3 (Open Banking: connect, link, manual + daily sync) — Enable
                Banking (EEA) and BankSync (UK, via Salt Edge)
 
@@ -92,6 +93,7 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 Notable `/auth` sub-routes: `POST /forgot-password` (always 202) · `POST /reset-password`
 Notable `/budgets` sub-route: `POST /copy-year`
 Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST /{id}/convert-to-transfer`
+· `POST /category-suggestions` · `GET /{id}/similar-uncategorised` · `POST /{id}/apply-category-to-similar`
 
 ---
 
@@ -191,7 +193,7 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 - Sync goes through `services/importer.py` — the SAME code path as CSV import, so
   `external_id` (bank `entry_reference`) + `dedup_hash` stop double imports
 - Sync window: first 90 days; then from last sync minus 7 days (late bookings)
-- Booked transactions only, imported as `cleared` and uncategorised
+- Booked transactions only, imported as `cleared`; category from payee history, else uncategorised
 - **Daily sync job** `app/jobs/sync_bank_feeds.py` (`python -m app.jobs.sync_bank_feeds`), run
   by a separate Railway cron service (same repo, root `backend`, schedule `0 6 * * *` UTC).
   No HTTP endpoint. Syncs every linked account on an active connection of every non-deleted
@@ -213,7 +215,7 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 - Next: auto-pair transfers (both legs of a Monzo pot move share one `reference`),
   step 2 (review step before import), step 3 (
   pending → booked reconciliation, re-link by `identification_hash` on reconnect,
-  clean up abandoned pending connections, payee auto-categorisation)
+  clean up abandoned pending connections)
 
 **Cash Flow (Annual View):**
 - Opening balance per group per year (editable inline)
@@ -244,6 +246,23 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
   (España → EUR, else GBP). Never adds £ to €, or income to expenses. Same rows end the CSV
 - Default: cash flow ON
 
+**Categories from Payee History (`services/category_suggestions.py`):**
+- Suggestion = the category most recently given to the same payee AND type (expense/income
+  kept apart: an imported refund is "income" and must not get the expense category).
+  Ignores split transactions, transfers and soft-deleted categories
+- `normalise_payee()`: lowercase, letters only (digits/punctuation → space), single-spaced,
+  so "TESCO STORES 1234" = "Tesco Stores 5678". Matching runs in Python over the user's
+  categorised history (can't normalise portably in SQL); fine for one person's data
+- Bank sync: `import_rows(..., suggest_categories_from_history=True)` fills uncategorised rows.
+  CSV import leaves it off: the review step pre-fills via `POST /transactions/category-suggestions`
+  (marked "suggested" in the row), so a row sent without a category is the user's choice
+- Transactions page: after an edit, `ApplyCategoryToSimilar` offers the category to the other
+  uncategorised same-payee, same-type transactions (never overwrites a category).
+  "Uncategorised" option in the category filter → `?uncategorised=true` (no category, not split,
+  not a transfer); also readable from the URL
+- Not yet: explicit payee rules (for payees history gets wrong, e.g. Amazon); flagging
+  bank-synced guesses for review (ties into bank feeds step 2)
+
 **CSV Import (`ImportCsvPage.tsx`):**
 - Bank templates in `lib/csvTemplates/` — Monzo, Virgin Money, Santander España
   auto-detected from headers; Barclays exists but `verified: false` (excluded from
@@ -251,7 +270,8 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 - Unrecognised files → manual column mapping, saved per account via `/csv-mappings`
 - Client-side dedup (definite / possible duplicates) in review step; server-side
   dedup via `dedup_hash` + `external_id` as final safety net
-- Category assignment during review (per row or bulk-apply to selected rows);
+- Category assignment during review (per row or bulk-apply to selected rows), pre-filled
+  from payee history;
   unknown/unowned category_ids → 404 listing all bad ids
 - "Convert to Transfer" turns a mis-classified imported row into a transfer leg,
   keeping its dedup history
@@ -440,4 +460,4 @@ cd backend && ./scripts/refresh_demo.sh
 
 ---
 
-*Last updated: November 2026 — 903 tests · Live at tidal-vert.vercel.app*
+*Last updated: December 2026 — 1033 tests · Live at tidal-vert.vercel.app*
