@@ -27,10 +27,10 @@ import AddReallocationForm from '../components/AddReallocationForm'
 import { annualPlanCache } from '../lib/annualPlanCache'
 import { getApiBaseUrl } from '../lib/api'
 import { fmtCurrency } from '../lib/formatting'
-import { GROUP_ORDER } from '../lib/budgetGroups'
+import { GROUP_ORDER, defaultGroupCurrency } from '../lib/budgetGroups'
 import { intParam } from '../lib/urlParams'
 import { buildCsvContent, downloadCsv } from '../lib/csvExport'
-import { monthTotals } from '../lib/planTotals'
+import { monthTotals, totalsByCurrency } from '../lib/planTotals'
 import type { ColumnTotals, MonthTotals } from '../lib/planTotals'
 
 
@@ -117,6 +117,10 @@ function totalLines(t: MonthTotals, labels: { total: string; expenses: string; i
 }
 
 const FOOTER_LABELS = { total: 'Total', expenses: 'Total expenses', income: 'Total income', net: 'Net (income − expenses)' }
+// More than one currency: each currency gets its own rows, named by it
+const currencyFooterLabels = (c: string) => ({
+    total: `Total (${c})`, expenses: `Total expenses (${c})`, income: `Total income (${c})`, net: `Net (${c})`,
+})
 const groupLabels = (g: string) => ({ total: `── ${g} Total`, expenses: `── ${g} expenses`, income: `── ${g} income`, net: `── ${g} net` })
 
 
@@ -192,6 +196,21 @@ function MonthlyPlanView() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     useEffect(() => { fetchReallocations() }, [year, month])
 
+    // Opening balances carry each group's currency, for the per-currency
+    // totals. None (or a failed fetch) → defaultGroupCurrency().
+    const [groupCurrencies, setGroupCurrencies] = useState<Map<string, string>>(new Map())
+    useEffect(() => {
+        const token = localStorage.getItem('access_token')
+        setGroupCurrencies(new Map())
+        axios.get(`${getApiBaseUrl()}/api/v1/opening_balances`, {
+            headers: { Authorization: `Bearer ${token}` },
+            params: { year },
+        }).then(res => {
+            const balances: { group: string; currency: string }[] = Array.isArray(res.data) ? res.data : []
+            setGroupCurrencies(new Map(balances.map(b => [b.group, b.currency])))
+        }).catch(() => setGroupCurrencies(new Map()))
+    }, [year])
+
     const handleReallocationAdded = () => {
         setReallocatingFrom(null)
         annualPlanCache.clear()
@@ -253,8 +272,12 @@ function MonthlyPlanView() {
         rows.filter(r => r.parent_category_id === parentId)
 
     // Worked out here rather than taken from the backend's total_* fields,
-    // which add income and expenses together.
-    const footerLines = plan ? totalLines(monthTotals(rows), FOOTER_LABELS) : []
+    // which add income and expenses (and £ and €) together.
+    const groupCurrency = (g: string) => groupCurrencies.get(g) ?? defaultGroupCurrency(g)
+    const byCurrency = totalsByCurrency(rows, groupCurrency)
+    const footerLines = !plan ? [] : byCurrency.size > 1
+        ? [...byCurrency].flatMap(([c, t]) => totalLines(t, currencyFooterLabels(c)))
+        : totalLines(monthTotals(rows), FOOTER_LABELS)
 
     // --- Group sections (when no group filter is active) ---
     //

@@ -1,7 +1,7 @@
 // lib/planTotals.test.ts
 
 import { describe, it, expect } from 'vitest'
-import { monthTotals } from './planTotals'
+import { monthTotals, totalsByCurrency } from './planTotals'
 
 const row = (overrides: Partial<{
     category_id: string
@@ -10,9 +10,11 @@ const row = (overrides: Partial<{
     planned: string
     actual: string
     pending: string
+    group: string | null
 }> = {}) => ({
     category_id: 'cat-1',
     parent_category_id: null,
+    group: null,
     is_income: false,
     planned: '0.00',
     actual: '0.00',
@@ -53,5 +55,43 @@ describe('monthTotals', () => {
         expect(totals.hasIncome).toBe(false)
         expect(totals.expenses.planned).toBe(50)
         expect(totals.net.planned).toBe(-50)
+    })
+})
+
+describe('totalsByCurrency', () => {
+    const currencyOf = (g: string) => (g === 'España' ? 'EUR' : 'GBP')
+
+    it('never adds pounds to euros', () => {
+        const totals = totalsByCurrency([
+            row({ category_id: 'uk-food', group: 'UK', planned: '100.00' }),
+            row({ category_id: 'general', group: null, planned: '20.00' }),
+            row({ category_id: 'es-food', group: 'España', planned: '80.00' }),
+            row({ category_id: 'es-pay', group: 'España', is_income: true, planned: '500.00' }),
+        ], currencyOf)
+
+        expect([...totals.keys()]).toEqual(['GBP', 'EUR'])
+        expect(totals.get('GBP')!.expenses.planned).toBe(120)
+        expect(totals.get('GBP')!.hasIncome).toBe(false)
+        expect(totals.get('EUR')!.expenses.planned).toBe(80)
+        expect(totals.get('EUR')!.net.planned).toBe(420)
+    })
+
+    it('finds an income parent in another currency', () => {
+        // Parent has no group (GBP); its child is España (EUR) and inherits income
+        const totals = totalsByCurrency([
+            row({ category_id: 'work', is_income: true }),
+            row({ category_id: 'es-work', parent_category_id: 'work', group: 'España', planned: '300.00' }),
+        ], currencyOf)
+
+        expect(totals.get('EUR')!.income.planned).toBe(300)
+    })
+
+    it('lists currencies in group order, whatever order the rows come in', () => {
+        const totals = totalsByCurrency([
+            row({ category_id: 'b', group: 'España', planned: '1.00' }),
+            row({ category_id: 'a', group: 'UK', planned: '1.00' }),
+        ], currencyOf)
+
+        expect([...totals.keys()]).toEqual(['GBP', 'EUR'])
     })
 })

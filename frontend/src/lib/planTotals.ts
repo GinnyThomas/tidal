@@ -9,15 +9,19 @@
 // Which rows are income follows incomeCategoryIds() in lib/cashFlow.ts (own
 // is_income, or the parent's), so the Dashboard and the Annual view agree.
 //
-// Amounts are summed as given: rows in different currencies (e.g. UK and
-// España groups) are still added together, as they were before.
+// Groups can be in different currencies (UK in £, España in €), so the
+// overall totals come per currency (totalsByCurrency): a row counts in its own
+// group's currency (no group → 'General'), the same rule as the Annual view's
+// per-currency Net. A group subtotal is one group, so one currency.
 
 import { incomeCategoryIds } from './cashFlow'
+import { GROUP_ORDER } from './budgetGroups'
 
 export type TotalsRowInput = {
     category_id: string
     parent_category_id: string | null
     is_income: boolean
+    group?: string | null
     planned: string
     actual: string
     pending: string
@@ -47,10 +51,41 @@ const pence = (amount: string) => Math.round(parseFloat(amount) * 100)
  *              pass the parent along with its children (the plan always does).
  */
 export function monthTotals(rows: TotalsRowInput[]): MonthTotals {
-    const incomeIds = incomeCategoryIds(
+    return sumRows(rows, incomeIdsOf(rows))
+}
+
+/**
+ * monthTotals() per currency, never adding one currency to another. Keys come
+ * in GROUP_ORDER's currencies first, then any others alphabetically.
+ *
+ * @param currencyOf  a group's currency ('General' for rows with no group)
+ */
+export function totalsByCurrency(
+    rows: TotalsRowInput[],
+    currencyOf: (group: string) => string,
+): Map<string, MonthTotals> {
+    // Income worked out across every row: a parent may be in another currency
+    const incomeIds = incomeIdsOf(rows)
+    const byCurrency = new Map<string, TotalsRowInput[]>()
+    for (const r of rows) {
+        const currency = currencyOf(r.group ?? 'General')
+        byCurrency.set(currency, [...(byCurrency.get(currency) ?? []), r])
+    }
+    const preferred = [...new Set(GROUP_ORDER.map(currencyOf))]
+    const order = [
+        ...preferred.filter(c => byCurrency.has(c)),
+        ...[...byCurrency.keys()].filter(c => !preferred.includes(c)).sort(),
+    ]
+    return new Map(order.map(c => [c, sumRows(byCurrency.get(c)!, incomeIds)]))
+}
+
+function incomeIdsOf(rows: TotalsRowInput[]): Set<string> {
+    return incomeCategoryIds(
         new Map(rows.map(r => [r.category_id, { isIncome: r.is_income, parentId: r.parent_category_id }])),
     )
+}
 
+function sumRows(rows: TotalsRowInput[], incomeIds: Set<string>): MonthTotals {
     const sums = { expenses: zero(), income: zero() }
     let hasIncome = false
     for (const r of rows) {
