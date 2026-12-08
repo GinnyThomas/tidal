@@ -417,6 +417,156 @@ describe('MonthlyPlanView', () => {
         expect(esCells[1].textContent).toBe('200.00')
     })
 
+    // =========================================================================
+    // Totals: income is not an expense
+    // =========================================================================
+
+    it('totals income separately from expenses and shows the net', async () => {
+        vi.mocked(axios.get).mockResolvedValueOnce({
+            data: {
+                ...emptyPlan,
+                // Backend totals add everything together; the footer must not use them
+                total_planned: '3300.00',
+                rows: [
+                    makeRow({ category_id: 'cat-rent', category_name: 'Rent', planned: '1000.00', actual: '1000.00', remaining: '0.00' }),
+                    makeRow({ category_id: 'cat-salary', category_name: 'Salary', is_income: true, planned: '2300.00', actual: '2000.00', remaining: '300.00' }),
+                ],
+            },
+        })
+
+        render(<MemoryRouter><MonthlyPlanView /></MemoryRouter>)
+        await screen.findByText('Salary')
+
+        const cells = (label: string) =>
+            [...screen.getByText(label).closest('tr')!.querySelectorAll('td')].map(td => td.textContent)
+
+        expect(cells('Total expenses')).toEqual(['Total expenses', '1,000.00', '1,000.00', '0.00', '0.00'])
+        expect(cells('Total income')).toEqual(['Total income', '2,300.00', '2,000.00', '300.00', '0.00'])
+        expect(cells('Net (income − expenses)')).toEqual(['Net (income − expenses)', '1,300.00', '1,000.00', '300.00', '0.00'])
+        expect(screen.queryByText('Total')).not.toBeInTheDocument()
+    })
+
+    it('keeps a single Total row when there is no income', async () => {
+        vi.mocked(axios.get).mockResolvedValueOnce({ data: makePlan() })
+
+        render(<MemoryRouter><MonthlyPlanView /></MemoryRouter>)
+        await screen.findByText('Food & Drink')
+
+        expect(screen.getByText('Total')).toBeInTheDocument()
+        expect(screen.queryByText('Total income')).not.toBeInTheDocument()
+    })
+
+    it('splits a group subtotal into expenses, income and net when the group has income', async () => {
+        vi.mocked(axios.get).mockResolvedValueOnce({
+            data: {
+                ...emptyPlan,
+                rows: [
+                    makeRow({ category_id: 'cat-uk', category_name: 'Groceries UK', planned: '300.00', actual: '0.00', group: 'UK' }),
+                    makeRow({ category_id: 'cat-pay', category_name: 'Pay UK', is_income: true, planned: '1000.00', actual: '0.00', group: 'UK' }),
+                    makeRow({ category_id: 'cat-es', category_name: 'Groceries España', planned: '200.00', actual: '0.00', group: 'España' }),
+                ],
+            },
+        })
+
+        render(<MemoryRouter><MonthlyPlanView /></MemoryRouter>)
+        await screen.findByText('Pay UK')
+
+        const planned = (label: string) => screen.getByText(label).closest('tr')!.querySelectorAll('td')[1].textContent
+
+        expect(planned('── UK expenses')).toBe('300.00')
+        expect(planned('── UK income')).toBe('1,000.00')
+        expect(planned('── UK net')).toBe('700.00')
+        // España has no income: one subtotal row, as before
+        expect(planned('── España Total')).toBe('200.00')
+    })
+
+    it('totals each currency separately, never adding £ to €', async () => {
+        vi.mocked(axios.get).mockResolvedValueOnce({
+            data: {
+                ...emptyPlan,
+                rows: [
+                    makeRow({ category_id: 'cat-uk', category_name: 'Groceries UK', planned: '300.00', actual: '0.00', group: 'UK' }),
+                    makeRow({ category_id: 'cat-es', category_name: 'Groceries España', planned: '200.00', actual: '0.00', group: 'España' }),
+                    makeRow({ category_id: 'cat-es-pay', category_name: 'Pay España', is_income: true, planned: '1000.00', actual: '0.00', group: 'España' }),
+                ],
+            },
+        })
+
+        render(<MemoryRouter><MonthlyPlanView /></MemoryRouter>)
+        await screen.findByText('Pay España')
+
+        const planned = (label: string) => screen.getByText(label).closest('tr')!.querySelectorAll('td')[1].textContent
+
+        expect(planned('Total (GBP)')).toBe('300.00')
+        expect(planned('Total expenses (EUR)')).toBe('200.00')
+        expect(planned('Total income (EUR)')).toBe('1,000.00')
+        expect(planned('Net (EUR)')).toBe('800.00')
+        expect(screen.queryByText('Total')).not.toBeInTheDocument()
+    })
+
+    it("uses a group's opening balance currency over the default", async () => {
+        vi.mocked(axios.get).mockImplementation((url: string) => {
+            const u = String(url)
+            if (u.includes('/opening_balances')) {
+                return Promise.resolve({ data: [{ id: 'ob-1', group: 'UK', year: 2026, opening_balance: '0.00', currency: 'EUR' }] }) as never
+            }
+            if (u.includes('/reallocations')) return Promise.resolve({ data: [] }) as never
+            return Promise.resolve({
+                data: {
+                    ...emptyPlan,
+                    rows: [
+                        makeRow({ category_id: 'cat-uk', category_name: 'Groceries UK', planned: '300.00', group: 'UK' }),
+                        makeRow({ category_id: 'cat-es', category_name: 'Groceries España', planned: '200.00', group: 'España' }),
+                    ],
+                },
+            }) as never
+        })
+
+        render(<MemoryRouter initialEntries={['/plan?year=2026&month=4']}><MonthlyPlanView /></MemoryRouter>)
+
+        // Both groups are in euros, so one Total row with both added
+        await waitFor(() => expect(screen.getByText('Total').closest('tr')!.querySelectorAll('td')[1].textContent).toBe('500.00'))
+        expect(axios.get).toHaveBeenCalledWith(
+            expect.stringMatching(/\/api\/v1\/opening_balances$/),
+            expect.objectContaining({ params: { year: 2026 } }),
+        )
+    })
+
+    it("ignores a slow opening balances response for a year it has left", async () => {
+        // 2027's balances answer last; they must not replace 2026's
+        let resolve2027: (v: unknown) => void = () => {}
+        vi.mocked(axios.get).mockImplementation((url: string, config?: { params?: { year?: number } }) => {
+            const u = String(url)
+            if (u.includes('/opening_balances')) {
+                if (config?.params?.year === 2027) return new Promise(r => { resolve2027 = r }) as never
+                return Promise.resolve({ data: [{ id: 'ob-1', group: 'UK', year: 2026, opening_balance: '0.00', currency: 'EUR' }] }) as never
+            }
+            if (u.includes('/reallocations')) return Promise.resolve({ data: [] }) as never
+            return Promise.resolve({
+                data: {
+                    ...emptyPlan,
+                    rows: [
+                        makeRow({ category_id: 'cat-uk', category_name: 'Groceries UK', planned: '300.00', group: 'UK' }),
+                        makeRow({ category_id: 'cat-es', category_name: 'Groceries España', planned: '200.00', group: 'España' }),
+                    ],
+                },
+            }) as never
+        })
+
+        render(<MemoryRouter initialEntries={['/plan?year=2027&month=1']}><MonthlyPlanView /></MemoryRouter>)
+        await screen.findByText('Groceries UK')
+        await userEvent.click(screen.getByRole('button', { name: /prev/i }))
+
+        // 2026: UK is in euros, so one Total row
+        await waitFor(() => expect(screen.getByText('Total').closest('tr')!.querySelectorAll('td')[1].textContent).toBe('500.00'))
+
+        resolve2027({ data: [] })
+        await new Promise(r => setTimeout(r, 0))
+
+        expect(screen.getByText('Total').closest('tr')!.querySelectorAll('td')[1].textContent).toBe('500.00')
+        expect(screen.queryByText('Total (GBP)')).not.toBeInTheDocument()
+    })
+
     it('does not show group headers when only one group exists', async () => {
         vi.mocked(axios.get).mockResolvedValueOnce({
             data: {
@@ -486,10 +636,12 @@ describe('MonthlyPlanView', () => {
     })
 
     it('navigates to the previous month when Prev is clicked', async () => {
-        // plan (initial) → reallocations (initial) → plan (after prev) → reallocations (after prev)
+        // plan → reallocations → opening balances (initial), then plan → reallocations
+        // after prev (opening balances are per year, refetched only when it changes)
         vi.mocked(axios.get)
             .mockResolvedValueOnce({ data: emptyPlan })   // plan
             .mockResolvedValueOnce({ data: [] })           // reallocations
+            .mockResolvedValueOnce({ data: [] })           // opening balances
             .mockResolvedValueOnce({ data: emptyPlan })   // plan after nav
             .mockResolvedValueOnce({ data: [] })           // reallocations after nav
 
@@ -513,6 +665,7 @@ describe('MonthlyPlanView', () => {
         vi.mocked(axios.get)
             .mockResolvedValueOnce({ data: emptyPlan })
             .mockResolvedValueOnce({ data: [] })           // reallocations
+            .mockResolvedValueOnce({ data: [] })           // opening balances
             .mockResolvedValueOnce({ data: emptyPlan })
             .mockResolvedValueOnce({ data: [] })           // reallocations
 
