@@ -57,7 +57,7 @@ export function aggregateByCategory(plan: AnnualPlan): Map<string, CategoryYear>
 }
 
 /**
- * Ids of every category the Annual view treats as income.
+ * Ids of every category the Annual view (and the Dashboard's totals) treat as income.
  *
  * A category is income if it has is_income itself, or its parent does (a
  * child inherits from an income parent). A sibling's flag never counts: a
@@ -68,7 +68,9 @@ export function aggregateByCategory(plan: AnnualPlan): Map<string, CategoryYear>
  * section (a mixed parent heads both halves), so the closing balance adds
  * exactly what the table shows as income.
  */
-export function incomeCategoryIds(categories: Map<string, CategoryYear>): Set<string> {
+export function incomeCategoryIds(
+    categories: Map<string, { isIncome: boolean; parentId: string | null }>,
+): Set<string> {
     const ids = new Set<string>()
     for (const [id, c] of categories) {
         const parent = c.parentId !== null ? categories.get(c.parentId) : undefined

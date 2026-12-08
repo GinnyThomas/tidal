@@ -30,6 +30,8 @@ import { fmtCurrency } from '../lib/formatting'
 import { GROUP_ORDER } from '../lib/budgetGroups'
 import { intParam } from '../lib/urlParams'
 import { buildCsvContent, downloadCsv } from '../lib/csvExport'
+import { monthTotals } from '../lib/planTotals'
+import type { ColumnTotals, MonthTotals } from '../lib/planTotals'
 
 
 // --- TypeScript types matching the backend MonthlyPlan response ---
@@ -98,6 +100,24 @@ function remainingStyle(remaining: string): CSSProperties {
     if (value < 0) return { color: 'red' }
     return { color: 'grey' }
 }
+
+type TotalLine = { label: string; totals: ColumnTotals; colourRemaining: boolean }
+
+// The rows a total breaks into: one row while everything is an expense (as it
+// always was), else expenses, income and net — income is never added to spend.
+// Only expense Remaining is coloured: for income a positive Remaining means
+// money still to come, not money left over.
+function totalLines(t: MonthTotals, labels: { total: string; expenses: string; income: string; net: string }): TotalLine[] {
+    if (!t.hasIncome) return [{ label: labels.total, totals: t.expenses, colourRemaining: true }]
+    return [
+        { label: labels.expenses, totals: t.expenses, colourRemaining: true },
+        { label: labels.income, totals: t.income, colourRemaining: false },
+        { label: labels.net, totals: t.net, colourRemaining: false },
+    ]
+}
+
+const FOOTER_LABELS = { total: 'Total', expenses: 'Total expenses', income: 'Total income', net: 'Net (income − expenses)' }
+const groupLabels = (g: string) => ({ total: `── ${g} Total`, expenses: `── ${g} expenses`, income: `── ${g} income`, net: `── ${g} net` })
 
 
 // =============================================================================
@@ -232,12 +252,9 @@ function MonthlyPlanView() {
     const childrenOf = (parentId: string) =>
         rows.filter(r => r.parent_category_id === parentId)
 
-    const totals = plan ? {
-        planned: plan.total_planned,
-        actual: plan.total_actual,
-        remaining: plan.total_remaining,
-        pending: plan.total_pending,
-    } : null
+    // Worked out here rather than taken from the backend's total_* fields,
+    // which add income and expenses together.
+    const footerLines = plan ? totalLines(monthTotals(rows), FOOTER_LABELS) : []
 
     // --- Group sections (when no group filter is active) ---
     //
@@ -498,8 +515,8 @@ function MonthlyPlanView() {
                 childrenOf(pr.category_id).forEach(c => addRow(c, true))
             }
         }
-        if (totals) {
-            csvRows.push(['Total', totals.planned, totals.actual, totals.remaining, totals.pending])
+        for (const { label, totals: t } of footerLines) {
+            csvRows.push([label, ...[t.planned, t.actual, t.remaining, t.pending].map(n => n.toFixed(2))])
         }
 
         downloadCsv(buildCsvContent([header, ...csvRows]), `tidal-plan-${month}-${year}.csv`)
@@ -609,10 +626,7 @@ function MonthlyPlanView() {
                                         // Compute subtotals for all rows in this group section.
                                         // Include both parent rows and their children.
                                         const allSectionRows = entries.flatMap(({ parent, children }) => [parent, ...children])
-                                        const subPlanned = allSectionRows.reduce((s, r) => s + parseFloat(r.planned), 0)
-                                        const subActual = allSectionRows.reduce((s, r) => s + parseFloat(r.actual), 0)
-                                        const subRemaining = subPlanned - subActual
-                                        const subPending = allSectionRows.reduce((s, r) => s + parseFloat(r.pending), 0)
+                                        const subtotalLines = totalLines(monthTotals(allSectionRows), groupLabels(sectionGroup))
                                         const fmt2 = (v: number) => v === 0 ? '—' : fmtCurrency(v)
 
                                         return (
@@ -626,27 +640,29 @@ function MonthlyPlanView() {
                                                 {entries.map(({ parent, children }) =>
                                                     renderParentAndChildren(parent, children, sectionGroup)
                                                 )}
-                                                {/* Group subtotal row */}
-                                                <tr className="bg-ocean-700/40 border-b border-ocean-600">
-                                                    <td className="px-4 py-2.5 text-slate-300 font-semibold text-sm">
-                                                        ── {sectionGroup} Total
-                                                    </td>
-                                                    <td className="px-4 py-2.5 text-right text-sky-400 font-semibold text-sm">
-                                                        {fmt2(subPlanned)}
-                                                    </td>
-                                                    <td className="px-4 py-2.5 text-right text-teal-400 font-semibold text-sm">
-                                                        {fmt2(subActual)}
-                                                    </td>
-                                                    <td
-                                                        className="px-4 py-2.5 text-right font-semibold text-sm"
-                                                        style={remainingStyle(subRemaining.toFixed(2))}
-                                                    >
-                                                        {fmt2(subRemaining)}
-                                                    </td>
-                                                    <td className="px-4 py-2.5 text-right font-semibold text-sm" style={{ color: '#f59e0b' }}>
-                                                        {fmt2(subPending)}
-                                                    </td>
-                                                </tr>
+                                                {/* Group subtotal row(s) */}
+                                                {subtotalLines.map(({ label, totals: t, colourRemaining }) => (
+                                                    <tr key={label} className="bg-ocean-700/40 border-b border-ocean-600">
+                                                        <td className="px-4 py-2.5 text-slate-300 font-semibold text-sm">
+                                                            {label}
+                                                        </td>
+                                                        <td className="px-4 py-2.5 text-right text-sky-400 font-semibold text-sm">
+                                                            {fmt2(t.planned)}
+                                                        </td>
+                                                        <td className="px-4 py-2.5 text-right text-teal-400 font-semibold text-sm">
+                                                            {fmt2(t.actual)}
+                                                        </td>
+                                                        <td
+                                                            className="px-4 py-2.5 text-right font-semibold text-sm"
+                                                            style={colourRemaining ? remainingStyle(t.remaining.toFixed(2)) : { color: 'grey' }}
+                                                        >
+                                                            {fmt2(t.remaining)}
+                                                        </td>
+                                                        <td className="px-4 py-2.5 text-right font-semibold text-sm" style={{ color: '#f59e0b' }}>
+                                                            {fmt2(t.pending)}
+                                                        </td>
+                                                    </tr>
+                                                ))}
                                             </React.Fragment>
                                         )
                                     })
@@ -656,20 +672,22 @@ function MonthlyPlanView() {
                             </tbody>
 
                             {/* Totals footer */}
-                            {totals && (
+                            {footerLines.length > 0 && (
                                 <tfoot>
-                                    <tr className="border-t-2 border-ocean-600 bg-ocean-950">
-                                        <td className="px-4 py-3 text-slate-100 font-bold">Total</td>
-                                        <td className="px-4 py-3 text-right text-sky-400 font-bold">{fmtAmount(totals.planned)}</td>
-                                        <td className="px-4 py-3 text-right text-teal-400 font-bold">{fmtAmount(totals.actual)}</td>
-                                        <td
-                                            className="px-4 py-3 text-right font-bold"
-                                            style={remainingStyle(totals.remaining)}
-                                        >
-                                            {fmtAmount(totals.remaining)}
-                                        </td>
-                                        <td className="px-4 py-3 text-right text-slate-400 font-bold">{fmtAmount(totals.pending)}</td>
-                                    </tr>
+                                    {footerLines.map(({ label, totals: t, colourRemaining }, idx) => (
+                                        <tr key={label} className={`${idx === 0 ? 'border-t-2 border-ocean-600' : 'border-t border-ocean-700'} bg-ocean-950`}>
+                                            <td className="px-4 py-3 text-slate-100 font-bold">{label}</td>
+                                            <td className="px-4 py-3 text-right text-sky-400 font-bold">{fmtCurrency(t.planned)}</td>
+                                            <td className="px-4 py-3 text-right text-teal-400 font-bold">{fmtCurrency(t.actual)}</td>
+                                            <td
+                                                className="px-4 py-3 text-right font-bold"
+                                                style={colourRemaining ? remainingStyle(t.remaining.toFixed(2)) : { color: 'grey' }}
+                                            >
+                                                {fmtCurrency(t.remaining)}
+                                            </td>
+                                            <td className="px-4 py-3 text-right text-slate-400 font-bold">{fmtCurrency(t.pending)}</td>
+                                        </tr>
+                                    ))}
                                 </tfoot>
                             )}
                         </table>
