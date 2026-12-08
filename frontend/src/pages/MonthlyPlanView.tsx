@@ -200,15 +200,20 @@ function MonthlyPlanView() {
     // totals. None (or a failed fetch) → defaultGroupCurrency().
     const [groupCurrencies, setGroupCurrencies] = useState<Map<string, string>>(new Map())
     useEffect(() => {
+        // A reply for a year the page has since left is ignored: replies can
+        // arrive out of order when paging quickly across a year boundary
+        let stale = false
         const token = localStorage.getItem('access_token')
         setGroupCurrencies(new Map())
         axios.get(`${getApiBaseUrl()}/api/v1/opening_balances`, {
             headers: { Authorization: `Bearer ${token}` },
             params: { year },
         }).then(res => {
+            if (stale) return
             const balances: { group: string; currency: string }[] = Array.isArray(res.data) ? res.data : []
             setGroupCurrencies(new Map(balances.map(b => [b.group, b.currency])))
-        }).catch(() => setGroupCurrencies(new Map()))
+        }).catch(() => { if (!stale) setGroupCurrencies(new Map()) })
+        return () => { stale = true }
     }, [year])
 
     const handleReallocationAdded = () => {

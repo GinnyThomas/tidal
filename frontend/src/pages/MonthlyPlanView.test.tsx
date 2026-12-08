@@ -532,6 +532,41 @@ describe('MonthlyPlanView', () => {
         )
     })
 
+    it("ignores a slow opening balances response for a year it has left", async () => {
+        // 2027's balances answer last; they must not replace 2026's
+        let resolve2027: (v: unknown) => void = () => {}
+        vi.mocked(axios.get).mockImplementation((url: string, config?: { params?: { year?: number } }) => {
+            const u = String(url)
+            if (u.includes('/opening_balances')) {
+                if (config?.params?.year === 2027) return new Promise(r => { resolve2027 = r }) as never
+                return Promise.resolve({ data: [{ id: 'ob-1', group: 'UK', year: 2026, opening_balance: '0.00', currency: 'EUR' }] }) as never
+            }
+            if (u.includes('/reallocations')) return Promise.resolve({ data: [] }) as never
+            return Promise.resolve({
+                data: {
+                    ...emptyPlan,
+                    rows: [
+                        makeRow({ category_id: 'cat-uk', category_name: 'Groceries UK', planned: '300.00', group: 'UK' }),
+                        makeRow({ category_id: 'cat-es', category_name: 'Groceries España', planned: '200.00', group: 'España' }),
+                    ],
+                },
+            }) as never
+        })
+
+        render(<MemoryRouter initialEntries={['/plan?year=2027&month=1']}><MonthlyPlanView /></MemoryRouter>)
+        await screen.findByText('Groceries UK')
+        await userEvent.click(screen.getByRole('button', { name: /prev/i }))
+
+        // 2026: UK is in euros, so one Total row
+        await waitFor(() => expect(screen.getByText('Total').closest('tr')!.querySelectorAll('td')[1].textContent).toBe('500.00'))
+
+        resolve2027({ data: [] })
+        await new Promise(r => setTimeout(r, 0))
+
+        expect(screen.getByText('Total').closest('tr')!.querySelectorAll('td')[1].textContent).toBe('500.00')
+        expect(screen.queryByText('Total (GBP)')).not.toBeInTheDocument()
+    })
+
     it('does not show group headers when only one group exists', async () => {
         vi.mocked(axios.get).mockResolvedValueOnce({
             data: {

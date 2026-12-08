@@ -86,6 +86,37 @@ describe('totalsByCurrency', () => {
         expect(totals.get('EUR')!.income.planned).toBe(300)
     })
 
+    it("counts a child with no group in its parent's group, where the page shows it", () => {
+        const totals = totalsByCurrency([
+            row({ category_id: 'casa', group: 'España' }),
+            row({ category_id: 'agua', parent_category_id: 'casa', group: null, planned: '40.00' }),
+        ], currencyOf)
+
+        expect([...totals.keys()]).toEqual(['EUR'])
+        expect(totals.get('EUR')!.expenses.planned).toBe(40)
+    })
+
+    it('counts a parent with no group in the one group its children are in', () => {
+        const totals = totalsByCurrency([
+            row({ category_id: 'household', group: null, planned: '50.00' }),
+            row({ category_id: 'es-bills', parent_category_id: 'household', group: 'España', planned: '10.00' }),
+        ], currencyOf)
+
+        expect([...totals.keys()]).toEqual(['EUR'])
+        expect(totals.get('EUR')!.expenses.planned).toBe(60)
+    })
+
+    it("counts a parent with no group under General when its children span groups", () => {
+        const totals = totalsByCurrency([
+            row({ category_id: 'household', group: null, planned: '50.00' }),
+            row({ category_id: 'uk-bills', parent_category_id: 'household', group: 'UK', planned: '10.00' }),
+            row({ category_id: 'es-bills', parent_category_id: 'household', group: 'España', planned: '20.00' }),
+        ], currencyOf)
+
+        expect(totals.get('GBP')!.expenses.planned).toBe(60)
+        expect(totals.get('EUR')!.expenses.planned).toBe(20)
+    })
+
     it('lists currencies in group order, whatever order the rows come in', () => {
         const totals = totalsByCurrency([
             row({ category_id: 'b', group: 'España', planned: '1.00' }),

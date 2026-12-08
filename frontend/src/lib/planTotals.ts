@@ -10,9 +10,10 @@
 // is_income, or the parent's), so the Dashboard and the Annual view agree.
 //
 // Groups can be in different currencies (UK in £, España in €), so the
-// overall totals come per currency (totalsByCurrency): a row counts in its own
-// group's currency (no group → 'General'), the same rule as the Annual view's
-// per-currency Net. A group subtotal is one group, so one currency.
+// overall totals come per currency (totalsByCurrency): a row counts in the
+// currency of the group section the page shows it in (shownGroups), so the
+// footer and the group subtotals never put one amount in two currencies. A
+// group subtotal is one group, so one currency.
 
 import { incomeCategoryIds } from './cashFlow'
 import { GROUP_ORDER } from './budgetGroups'
@@ -66,9 +67,10 @@ export function totalsByCurrency(
 ): Map<string, MonthTotals> {
     // Income worked out across every row: a parent may be in another currency
     const incomeIds = incomeIdsOf(rows)
+    const groups = shownGroups(rows)
     const byCurrency = new Map<string, TotalsRowInput[]>()
     for (const r of rows) {
-        const currency = currencyOf(r.group ?? 'General')
+        const currency = currencyOf(groups.get(r.category_id)!)
         byCurrency.set(currency, [...(byCurrency.get(currency) ?? []), r])
     }
     const preferred = [...new Set(GROUP_ORDER.map(currencyOf))]
@@ -77,6 +79,35 @@ export function totalsByCurrency(
         ...[...byCurrency.keys()].filter(c => !preferred.includes(c)).sort(),
     ]
     return new Map(order.map(c => [c, sumRows(byCurrency.get(c)!, incomeIds)]))
+}
+
+/**
+ * The group each row's own amounts belong to, following the Dashboard's group
+ * sections (MonthlyPlanView):
+ *   - a row with a group → that group
+ *   - a child with no group → its parent's group (or 'General' if the parent
+ *     has none either)
+ *   - a top-level row with no group → the one group all its children are in;
+ *     'General' if it has no children or they span groups (the page then
+ *     shows it as a header in each of their sections)
+ */
+export function shownGroups(rows: TotalsRowInput[]): Map<string, string> {
+    const byId = new Map(rows.map(r => [r.category_id, r]))
+    const isChild = (r: TotalsRowInput) => r.parent_category_id !== null && byId.has(r.parent_category_id)
+
+    const groups = new Map<string, string>()
+    for (const r of rows) {
+        if (r.group) groups.set(r.category_id, r.group)
+        else if (isChild(r)) groups.set(r.category_id, byId.get(r.parent_category_id!)!.group || 'General')
+    }
+    for (const r of rows) {
+        if (groups.has(r.category_id)) continue
+        const childGroups = new Set(
+            rows.filter(c => c.parent_category_id === r.category_id).map(c => groups.get(c.category_id)!),
+        )
+        groups.set(r.category_id, childGroups.size === 1 ? [...childGroups][0] : 'General')
+    }
+    return groups
 }
 
 function incomeIdsOf(rows: TotalsRowInput[]): Set<string> {
