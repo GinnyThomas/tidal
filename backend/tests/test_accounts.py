@@ -421,3 +421,68 @@ def test_credit_card_balance_increases_with_expenses(test_client) -> None:
     resp = test_client.get(f"/api/v1/accounts/{account_id}", headers=_auth_headers(token))
     # 0 + 150 + 50 - 80 = 120 owed
     assert resp.json()["calculated_balance"] == "120.00"
+
+
+# =============================================================================
+# interest_rate (APR %) — shown on the Debt view
+# =============================================================================
+
+
+def test_account_interest_rate_defaults_to_null(test_client) -> None:
+    token = _register_and_login(test_client)
+    resp = test_client.post(
+        "/api/v1/accounts",
+        json={"name": "Current", "account_type": "checking"},
+        headers=_auth_headers(token),
+    )
+    assert resp.status_code == 201
+    assert resp.json()["interest_rate"] is None
+
+
+def test_create_account_with_interest_rate(test_client) -> None:
+    token = _register_and_login(test_client)
+    resp = test_client.post(
+        "/api/v1/accounts",
+        json={"name": "Amex", "account_type": "credit_card", "interest_rate": "24.9"},
+        headers=_auth_headers(token),
+    )
+    assert resp.status_code == 201
+    # Same string-not-float rule as balances, 2 decimal places
+    assert resp.json()["interest_rate"] == "24.90"
+
+
+def test_update_account_interest_rate_and_clear_it(test_client) -> None:
+    token = _register_and_login(test_client)
+    account_id = test_client.post(
+        "/api/v1/accounts",
+        json={"name": "Amex", "account_type": "credit_card"},
+        headers=_auth_headers(token),
+    ).json()["id"]
+
+    resp = test_client.put(
+        f"/api/v1/accounts/{account_id}",
+        json={"interest_rate": "19.99"},
+        headers=_auth_headers(token),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["interest_rate"] == "19.99"
+
+    # null clears it (unknown rate), unlike name/currency which can't be null
+    resp = test_client.put(
+        f"/api/v1/accounts/{account_id}",
+        json={"interest_rate": None},
+        headers=_auth_headers(token),
+    )
+    assert resp.status_code == 200
+    assert resp.json()["interest_rate"] is None
+
+
+def test_account_interest_rate_out_of_range_returns_422(test_client) -> None:
+    token = _register_and_login(test_client)
+    for bad in ["-1", "1000"]:
+        resp = test_client.post(
+            "/api/v1/accounts",
+            json={"name": "Amex", "account_type": "credit_card", "interest_rate": bad},
+            headers=_auth_headers(token),
+        )
+        assert resp.status_code == 422, bad

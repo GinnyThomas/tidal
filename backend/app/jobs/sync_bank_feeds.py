@@ -5,7 +5,7 @@
 #
 # Run by a Railway cron service (same repo, root directory `backend`):
 #   start command:  python -m app.jobs.sync_bank_feeds
-#   schedule:       0 6 * * *   (Railway cron is UTC: 06:00 GMT / 07:00 BST)
+#   schedule:       0 17 * * *  (Railway cron is UTC: 17:00 GMT / 18:00 BST)
 # It talks to the database directly: there is no HTTP endpoint to protect.
 #
 # What it does NOT do: refresh. It never asks a provider which banks exist,

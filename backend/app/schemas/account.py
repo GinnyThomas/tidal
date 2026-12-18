@@ -55,6 +55,8 @@ class AccountCreate(BaseModel):
     current_balance: Decimal = Field(default=Decimal("0"))
     institution: Optional[str] = Field(default=None, max_length=100)
     note: Optional[str] = None
+    # APR %, 0–100. None = unknown.
+    interest_rate: Optional[Decimal] = Field(default=None, ge=0, le=100)
 
 
 class AccountResponse(BaseModel):
@@ -86,6 +88,7 @@ class AccountResponse(BaseModel):
     institution: Optional[str]
     is_active: bool
     note: Optional[str]
+    interest_rate: Optional[Decimal] = None
     created_at: datetime
 
     @field_serializer("current_balance", "calculated_balance")
@@ -93,6 +96,11 @@ class AccountResponse(BaseModel):
         """Return balance as a string with exactly 2 decimal places."""
         scaled = value.quantize(Decimal("0.01"))
         return str(scaled)
+
+    @field_serializer("interest_rate")
+    def serialize_interest_rate(self, value: Optional[Decimal]) -> Optional[str]:
+        """APR as a 2-decimal string, or None when not recorded."""
+        return None if value is None else str(value.quantize(Decimal("0.01")))
 
 
 class AccountUpdate(BaseModel):
@@ -113,3 +121,4 @@ class AccountUpdate(BaseModel):
     current_balance: Optional[Decimal] = None
     institution: Optional[str] = Field(default=None, max_length=100)
     note: Optional[str] = None
+    interest_rate: Optional[Decimal] = Field(default=None, ge=0, le=100)

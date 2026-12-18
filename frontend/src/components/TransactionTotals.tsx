@@ -4,7 +4,7 @@
 //          for filtered transactions. Per-currency lines stacked when
 //          multi-currency. Only rendered when a filter is active.
 
-import { fmtCurrency } from '../lib/formatting'
+import { currencySymbol, fmtCurrency } from '../lib/formatting'
 
 type CurrencyAmount = {
     currency: string
@@ -22,15 +22,6 @@ type Props = {
     totals: Totals
 }
 
-const CURRENCY_SYMBOLS: Record<string, string> = {
-    GBP: '\u00a3', EUR: '\u20ac', USD: '$', CHF: 'CHF ',
-    CAD: 'C$', AUD: 'A$', NZD: 'NZ$', JPY: '\u00a5',
-    SEK: 'kr ', NOK: 'kr ', DKK: 'kr ',
-}
-
-function symbolFor(currency: string): string {
-    return CURRENCY_SYMBOLS[currency] ?? `${currency} `
-}
 
 function renderLines(items: CurrencyAmount[], colorClass: string) {
     if (items.length === 0) return <span className="text-slate-500">&mdash;</span>
@@ -40,7 +31,7 @@ function renderLines(items: CurrencyAmount[], colorClass: string) {
         const formatted = fmtCurrency(Math.abs(n))
         return (
             <div key={currency} className={colorClass}>
-                {sign}{symbolFor(currency)}{formatted}
+                {sign}{currencySymbol(currency)}{formatted}
             </div>
         )
     })
@@ -91,7 +82,7 @@ function TransactionTotals({ totals }: Props) {
                             const sign = n < 0 ? '-' : n > 0 ? '+' : ''
                             return (
                                 <div key={currency} className={netColor(amount)}>
-                                    {sign}{symbolFor(currency)}{fmtCurrency(Math.abs(n))}
+                                    {sign}{currencySymbol(currency)}{fmtCurrency(Math.abs(n))}
                                 </div>
                             )
                         })

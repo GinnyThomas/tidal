@@ -18,7 +18,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import get_db
 from app.logging_config import configure_logging
-from app.routers import accounts, auth, bank_feeds, budgets, categories, csv_mappings, opening_balances, plan, promotions, reallocations, schedules, transactions
+from app.routers import accounts, auth, bank_feeds, budgets, categories, csv_mappings, debts, opening_balances, plan, promotions, reallocations, schedules, transactions
 
 # Before anything logs: make app.* INFO lines visible (see app/logging_config.py).
 configure_logging()
@@ -64,6 +64,7 @@ app.add_middleware(
 # The router's `prefix` (e.g. "/api/v1/auth") is applied to every route in it.
 app.include_router(auth.router)
 app.include_router(accounts.router)
+app.include_router(debts.router)
 app.include_router(budgets.router)
 app.include_router(categories.router)
 app.include_router(schedules.router)

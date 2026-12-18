@@ -36,6 +36,7 @@ type Account = {
     calculated_balance: string
     institution: string | null
     note: string | null
+    interest_rate: string | null
     is_active: boolean
 }
 

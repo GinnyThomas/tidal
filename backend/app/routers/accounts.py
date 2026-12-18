@@ -166,6 +166,7 @@ def _to_response(account: Account, db: Session) -> dict:
         "institution": account.institution,
         "is_active": account.is_active,
         "note": account.note,
+        "interest_rate": account.interest_rate,
         "created_at": account.created_at,
     }
 
@@ -203,6 +204,7 @@ def create_account(
         current_balance=account_in.current_balance,
         institution=account_in.institution,
         note=account_in.note,
+        interest_rate=account_in.interest_rate,
     )
     db.add(account)
     db.commit()
