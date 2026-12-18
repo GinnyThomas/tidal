@@ -112,8 +112,15 @@ function DebtAccountCard({ account }: { account: DebtAccount }) {
         if (await save({ note: noteDraft.trim() === '' ? null : noteDraft })) setSavedNote(noteDraft)
     }
 
-    const commitRate = async () => {
+    const commitRate = async (input: HTMLInputElement) => {
         const draft = rateDraft.trim()
+        // Text a number input can't parse (e.g. "24..9") reads as '', just like
+        // a cleared field. Only a truly empty field clears the APR; this reverts.
+        if (draft === '' && input.validity?.badInput) {
+            setRateDraft(savedRate)
+            setStatus({ kind: 'error', message: 'APR must be between 0 and 100.' })
+            return
+        }
         if (draft === savedRate) return
         if (draft === '') {
             if (await save({ interest_rate: null })) setSavedRate('')
@@ -169,7 +176,7 @@ function DebtAccountCard({ account }: { account: DebtAccount }) {
                         placeholder="Not set"
                         value={rateDraft}
                         onChange={e => { setRateDraft(e.target.value); setStatus(null) }}
-                        onBlur={commitRate}
+                        onBlur={e => commitRate(e.currentTarget)}
                         onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur() }}
                         className="input-base"
                     />

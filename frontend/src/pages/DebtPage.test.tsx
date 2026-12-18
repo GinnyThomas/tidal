@@ -1,6 +1,6 @@
 // pages/DebtPage.test.tsx
 
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
@@ -226,6 +226,21 @@ describe('DebtPage', () => {
         expect(axios.put).toHaveBeenCalledWith(
             expect.anything(), { interest_rate: null }, expect.anything(),
         )
+    })
+
+    it('a half-typed APR (browser reports it as empty) reverts instead of clearing the saved one', async () => {
+        vi.mocked(axios.get).mockResolvedValueOnce(debts([makeAccount()]))
+        renderPage()
+
+        const input = await screen.findByLabelText('APR % for Amex')
+        // A number input holding text it can't parse (e.g. "24..9") has value '' and badInput
+        Object.defineProperty(input, 'validity', { value: { badInput: true }, configurable: true })
+        fireEvent.change(input, { target: { value: '' } })
+        fireEvent.blur(input)
+
+        expect(axios.put).not.toHaveBeenCalled()
+        expect(input).toHaveValue(24.9)
+        expect(screen.getByText(/between 0 and 100/i)).toBeInTheDocument()
     })
 
     it('rejects an APR outside 0–100 without saving', async () => {

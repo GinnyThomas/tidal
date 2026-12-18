@@ -9,7 +9,7 @@
 //
 // The onAccountAdded prop is a vi.fn() so we can assert it was called.
 
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { vi } from 'vitest'
@@ -175,6 +175,28 @@ describe('AddAccountForm', () => {
         await waitFor(() => expect(axios.post).toHaveBeenCalled())
         const payload = vi.mocked(axios.post).mock.calls[0][1] as Record<string, unknown>
         expect(payload).not.toHaveProperty('interest_rate')
+    })
+
+    it('refuses to save a half-typed APR rather than clearing the saved one', async () => {
+        const onAccountUpdated = vi.fn()
+        render(<MemoryRouter><AddAccountForm
+            onAccountAdded={mockOnAccountAdded}
+            onAccountUpdated={onAccountUpdated}
+            editingAccount={{
+                id: 'acc-1', name: 'Amex', account_type: 'credit_card', currency: 'GBP',
+                current_balance: '0.00', institution: null, note: null, interest_rate: '24.90',
+            }}
+        /></MemoryRouter>)
+
+        const input = screen.getByLabelText(/apr/i)
+        // A number input holding text it can't parse (e.g. "24..9") has value '' and badInput
+        Object.defineProperty(input, 'validity', { value: { badInput: true }, configurable: true })
+        fireEvent.change(input, { target: { value: '' } })
+        fireEvent.click(screen.getByRole('button', { name: /save|update/i }))
+
+        expect(await screen.findByText(/apr must be a number between 0 and 100/i)).toBeInTheDocument()
+        expect(axios.put).not.toHaveBeenCalled()
+        expect(onAccountUpdated).not.toHaveBeenCalled()
     })
 
     it('pre-populates the APR in edit mode', () => {
