@@ -196,7 +196,7 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 - Sync window: first 90 days; then from last sync minus 7 days (late bookings)
 - Booked transactions only, imported as `cleared`; category from payee history, else uncategorised
 - **Daily sync job** `app/jobs/sync_bank_feeds.py` (`python -m app.jobs.sync_bank_feeds`), run
-  by a separate Railway cron service (same repo, root `backend`, schedule `0 6 * * *` UTC).
+  by a separate Railway cron service (same repo, root `backend`, schedule `0 17 * * *` UTC: 5pm GMT / 6pm BST, so the day's transactions have landed).
   No HTTP endpoint. Syncs every linked account on an active connection of every non-deleted
   user, one at a time; turns on `BankSyncProvider.pace_requests(7)`, which spaces EVERY
   request 7s apart, pages included (10/min; web requests are never paced), one retry after a

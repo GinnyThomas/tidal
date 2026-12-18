@@ -87,9 +87,11 @@ Linked bank accounts sync into Tidal **once a day with no clicks**. Today every 
    - On `BankFeedError` 429, sleep `retry_after` (default 60s) and retry that account once.
    - A job may sleep; a web request must not.
    - 8 accounts take about a minute.
-7. **Schedule: daily at 06:00 UTC** (`0 6 * * *`). Railway cron schedules are UTC. That's 06:00 GMT
-   / 07:00 BST, before Ginny looks at her money. Exact BankSync refresh times are unknown, but the
-   7-day overlap means a late refresh is caught the next day.
+7. **Schedule: daily at 17:00 UTC** (`0 17 * * *`). Railway cron schedules are UTC. That's 17:00 GMT
+   / 18:00 BST. Was 06:00 UTC, but BankSync's plan allows one bank refresh a day and a morning run
+   often missed the previous day's late bookings; by late afternoon most of the day has landed.
+   Exact BankSync refresh times are unknown, but the 7-day overlap means a late refresh is caught
+   the next day.
 8. **Exit code.** Exit 0 when every attempted account synced, or was skipped for an expected reason
    (unlinked, expired). Exit 1 if any account errored, so Railway marks the run as failed.
 
@@ -176,7 +178,7 @@ current route does.
    - New → GitHub repo `GinnyThomas/tidal`, root directory `backend`.
    - Settings → *Custom Start Command*: `python -m app.jobs.sync_bank_feeds`. This overrides the
      Procfile's `web:` process.
-   - Settings → *Cron Schedule*: `0 6 * * *`.
+   - Settings → *Cron Schedule*: `0 17 * * *`.
    - Variables: reference the web service's values rather than copying secrets, e.g.
      `DATABASE_URL=${{tidal.DATABASE_URL}}`. Do the same for `SECRET_KEY`, `BANKSYNC_API_KEY`,
      `BANKSYNC_OWNER_EMAIL`, `ENABLE_BANKING_APPLICATION_ID` and `ENABLE_BANKING_PRIVATE_KEY`. Copy
