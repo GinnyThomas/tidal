@@ -27,7 +27,11 @@ export type EditingAccount = {
     current_balance: string
     institution: string | null
     note: string | null
+    interest_rate?: string | null
 }
+
+// Account types that are debts: only these have an interest rate (APR) field.
+const DEBT_TYPES = ['credit_card', 'loan', 'mortgage']
 
 type Props = {
     onAccountAdded: () => void
@@ -45,6 +49,11 @@ function AddAccountForm({ onAccountAdded, editingAccount, onAccountUpdated }: Pr
     const [currentBalance, setCurrentBalance] = useState(editingAccount?.current_balance ?? '0')
     const [institution, setInstitution] = useState(editingAccount?.institution ?? '')
     const [note, setNote] = useState(editingAccount?.note ?? '')
+    // "24.90" → "24.9" so the number input shows what the user typed
+    const [interestRate, setInterestRate] = useState(
+        editingAccount?.interest_rate ? String(parseFloat(editingAccount.interest_rate)) : ''
+    )
+    const isDebt = DEBT_TYPES.includes(accountType)
     const [error, setError] = useState<string | null>(null)
     const [isSubmitting, setIsSubmitting] = useState(false)
 
@@ -61,6 +70,9 @@ function AddAccountForm({ onAccountAdded, editingAccount, onAccountUpdated }: Pr
             current_balance: currentBalance,
             institution: institution || null,
             note: note || null,
+            // Only sent while the APR field is shown, so changing a card to
+            // another type (or editing a checking account) never clears it.
+            ...(isDebt ? { interest_rate: interestRate || null } : {}),
         }
         try {
             try {
@@ -149,6 +161,22 @@ function AddAccountForm({ onAccountAdded, editingAccount, onAccountUpdated }: Pr
                         step="0.01"
                     />
                 </div>
+
+                {isDebt && (
+                    <div>
+                        <label htmlFor="interestRate" className="label-base">APR % (optional)</label>
+                        <input
+                            id="interestRate"
+                            type="number"
+                            value={interestRate}
+                            onChange={(e) => setInterestRate(e.target.value)}
+                            className="input-base"
+                            step="0.01"
+                            min={0}
+                            max={100}
+                        />
+                    </div>
+                )}
 
                 <div>
                     <label htmlFor="institution" className="label-base">Institution (optional)</label>

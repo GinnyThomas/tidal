@@ -86,6 +86,7 @@ function Layout({ children }: Props) {
                         <Link to="/dashboard"    className={navClass(['/dashboard', '/plan'])}>Dashboard</Link>
                         <Link to="/transactions" className={navClass('/transactions')}>Transactions</Link>
                         <Link to="/accounts"     className={navClass('/accounts')}>Accounts</Link>
+                        <Link to="/debt"         className={navClass('/debt')}>Debt</Link>
                         <Link to="/categories"   className={navClass('/categories')}>Categories</Link>
                         <Link to="/schedules"    className={navClass('/schedules')}>Schedules</Link>
                         <Link to="/budgets"      className={navClass('/budgets')}>Budgets</Link>
@@ -136,6 +137,7 @@ function Layout({ children }: Props) {
                         <Link to="/dashboard"    className={navClass(['/dashboard', '/plan'])}  onClick={() => setMenuOpen(false)}>Dashboard</Link>
                         <Link to="/transactions" className={navClass('/transactions')}           onClick={() => setMenuOpen(false)}>Transactions</Link>
                         <Link to="/accounts"     className={navClass('/accounts')}              onClick={() => setMenuOpen(false)}>Accounts</Link>
+                        <Link to="/debt"         className={navClass('/debt')}                  onClick={() => setMenuOpen(false)}>Debt</Link>
                         <Link to="/categories"   className={navClass('/categories')}            onClick={() => setMenuOpen(false)}>Categories</Link>
                         <Link to="/schedules"    className={navClass('/schedules')}             onClick={() => setMenuOpen(false)}>Schedules</Link>
                         <Link to="/budgets"      className={navClass('/budgets')}              onClick={() => setMenuOpen(false)}>Budgets</Link>

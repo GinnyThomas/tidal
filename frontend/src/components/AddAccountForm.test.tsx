@@ -115,4 +115,77 @@ describe('AddAccountForm', () => {
         expect(await screen.findByText(/could not create/i)).toBeInTheDocument()
         expect(mockOnAccountAdded).not.toHaveBeenCalled()
     })
+
+    // =========================================================================
+    // APR (interest rate) — debt accounts only, shown on the Debt view
+    // =========================================================================
+
+    it('shows the APR field only for credit cards, loans and mortgages', async () => {
+        const user = userEvent.setup()
+        render(<MemoryRouter><AddAccountForm onAccountAdded={mockOnAccountAdded} /></MemoryRouter>)
+
+        expect(screen.queryByLabelText(/apr/i)).not.toBeInTheDocument()
+        for (const type of ['credit_card', 'loan', 'mortgage']) {
+            await user.selectOptions(screen.getByLabelText(/account type/i), type)
+            expect(screen.getByLabelText(/apr/i)).toBeInTheDocument()
+        }
+    })
+
+    it('submits the APR for a credit card', async () => {
+        vi.mocked(axios.post).mockResolvedValueOnce({ data: {} })
+        const user = userEvent.setup()
+        render(<MemoryRouter><AddAccountForm onAccountAdded={mockOnAccountAdded} /></MemoryRouter>)
+
+        await user.type(screen.getByLabelText(/account name/i), 'Amex')
+        await user.selectOptions(screen.getByLabelText(/account type/i), 'credit_card')
+        await user.type(screen.getByLabelText(/apr/i), '24.9')
+        await user.click(screen.getByRole('button', { name: /save account/i }))
+
+        await waitFor(() => expect(axios.post).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ interest_rate: '24.9' }),
+            expect.anything(),
+        ))
+    })
+
+    it('submits an empty APR as null', async () => {
+        vi.mocked(axios.post).mockResolvedValueOnce({ data: {} })
+        const user = userEvent.setup()
+        render(<MemoryRouter><AddAccountForm onAccountAdded={mockOnAccountAdded} /></MemoryRouter>)
+
+        await user.type(screen.getByLabelText(/account name/i), 'Amex')
+        await user.selectOptions(screen.getByLabelText(/account type/i), 'credit_card')
+        await user.click(screen.getByRole('button', { name: /save account/i }))
+
+        await waitFor(() => expect(axios.post).toHaveBeenCalledWith(
+            expect.anything(),
+            expect.objectContaining({ interest_rate: null }),
+            expect.anything(),
+        ))
+    })
+
+    it('leaves interest_rate out for other account types, so editing never clears it', async () => {
+        vi.mocked(axios.post).mockResolvedValueOnce({ data: {} })
+        const user = userEvent.setup()
+        render(<MemoryRouter><AddAccountForm onAccountAdded={mockOnAccountAdded} /></MemoryRouter>)
+
+        await user.type(screen.getByLabelText(/account name/i), 'Current')
+        await user.click(screen.getByRole('button', { name: /save account/i }))
+
+        await waitFor(() => expect(axios.post).toHaveBeenCalled())
+        const payload = vi.mocked(axios.post).mock.calls[0][1] as Record<string, unknown>
+        expect(payload).not.toHaveProperty('interest_rate')
+    })
+
+    it('pre-populates the APR in edit mode', () => {
+        render(<MemoryRouter><AddAccountForm
+            onAccountAdded={mockOnAccountAdded}
+            editingAccount={{
+                id: 'acc-1', name: 'Amex', account_type: 'credit_card', currency: 'GBP',
+                current_balance: '0.00', institution: null, note: null, interest_rate: '24.90',
+            }}
+        /></MemoryRouter>)
+
+        expect(screen.getByLabelText(/apr/i)).toHaveValue(24.9)
+    })
 })

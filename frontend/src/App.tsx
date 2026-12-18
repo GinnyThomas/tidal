@@ -12,6 +12,7 @@ import ChangePasswordPage from './pages/ChangePasswordPage.tsx'
 import AnnualView from './pages/AnnualView.tsx'
 import BudgetsPage from './pages/BudgetsPage.tsx'
 import PromotionsPage from './pages/PromotionsPage.tsx'
+import DebtPage from './pages/DebtPage.tsx'
 import ImportCsvPage from './pages/ImportCsvPage.tsx'
 import BankFeedsPage from './pages/BankFeedsPage.tsx'
 import BankFeedCallbackPage from './pages/BankFeedCallbackPage.tsx'
@@ -47,6 +48,7 @@ function App() {
       <Route path="/change-password" element={<ProtectedRoute><ChangePasswordPage /></ProtectedRoute>} />
       <Route path="/annual"          element={<ProtectedRoute><AnnualView /></ProtectedRoute>} />
       <Route path="/budgets"         element={<ProtectedRoute><BudgetsPage /></ProtectedRoute>} />
+      <Route path="/debt"           element={<ProtectedRoute><DebtPage /></ProtectedRoute>} />
       <Route path="/promotions"     element={<ProtectedRoute><PromotionsPage /></ProtectedRoute>} />
       <Route path="/import-csv"      element={<ProtectedRoute><ImportCsvPage /></ProtectedRoute>} />
       <Route path="/bank-feeds"      element={<ProtectedRoute><BankFeedsPage /></ProtectedRoute>} />

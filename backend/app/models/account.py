@@ -83,6 +83,14 @@ class Account(Base):
     # All accounts created via this API are manual.
     is_manual: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
 
+    # Annual interest rate (APR) as a percentage, e.g. 24.90 for 24.9%.
+    # NULL = not recorded. Mainly for credit cards and loans (Debt view).
+    # NUMERIC(5,2) like promotions.interest_rate: up to 999.99%.
+    interest_rate: Mapped[Decimal | None] = mapped_column(
+        Numeric(precision=5, scale=2),
+        nullable=True,
+    )
+
     # --- Optional metadata ---
     # The name of the bank or institution, e.g. "Nationwide", "HSBC".
     institution: Mapped[str | None] = mapped_column(String(100), nullable=True)

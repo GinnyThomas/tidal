@@ -41,4 +41,10 @@ describe('Layout', () => {
         const menu = nav.querySelector('.overflow-y-auto')
         expect(menu).toHaveClass('max-h-[calc(100dvh-4rem)]')
     })
+
+    it('links to the Debt view from the nav bar', () => {
+        renderLayout()
+        const links = screen.getAllByRole('link', { name: 'Debt' })
+        expect(links[0]).toHaveAttribute('href', '/debt')
+    })
 })

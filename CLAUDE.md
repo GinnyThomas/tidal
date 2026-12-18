@@ -42,9 +42,9 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 
 ---
 
-## All Phases Complete — 1036 Tests
+## All Phases Complete — 1115 Tests
 
-**423 backend (+12 Postgres-only, skipped locally) · 613 frontend · 1036 total**
+**455 backend (+13 skipped locally, mostly Postgres-only) · 660 frontend · 1115 total**
 
 - ✅ Phase 0-7: Walking skeleton through Reallocation
 - ✅ Phase 8: Styling, mobile, demo account, annual view, drill-downs
@@ -57,6 +57,7 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 - ✅ Year-end rollover (copy budgets to next year, carry closing → opening balance)
 - ✅ Password reset (forgot-password email via Resend, single-use hashed tokens)
 - ✅ Categories from payee history (bank sync auto-fills, CSV review pre-fills, apply to similar)
+- ✅ Debt view (credit cards + loans, APR, linked promotions, inline notes)
 - 🚧 Bank feeds, step 1 of 3 (Open Banking: connect, link, manual + daily sync) — Enable
                Banking (EEA) and BankSync (UK, via Salt Edge)
 
@@ -65,7 +66,7 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 ## Models (15 tables)
 
 - `users` — email(lower) · bcrypt · JWT · token_version (JWT `ver` claim; bump = revoke all sessions)
-- `accounts` — type · currency · opening_balance · calculated dynamically
+- `accounts` — type · currency · opening_balance · calculated dynamically · interest_rate (APR %, nullable)
 - `categories` — hierarchy · is_system · is_hidden · is_income · **group**
 - `transactions` — 4 types · nullable category · promotion_id · is_split · dedup_hash · external_id
 - `transaction_splits` — category · promotion · amount · note (sum must equal parent, enforced in router)
@@ -84,11 +85,11 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 
 ---
 
-## Routers (12)
+## Routers (13)
 
 `/auth` · `/accounts` · `/categories` · `/transactions` · `/schedules`
 `/reallocations` · `/plan` · `/budgets` · `/promotions` · `/opening_balances`
-`/csv-mappings` · `/bank-feeds`
+`/csv-mappings` · `/bank-feeds` · `/debts`
 
 Notable `/auth` sub-routes: `POST /forgot-password` (always 202) · `POST /reset-password`
 Notable `/budgets` sub-route: `POST /copy-year`
@@ -216,6 +217,18 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
   step 2 (review step before import), step 3 (
   pending → booked reconciliation, re-link by `identification_hash` on reconnect,
   clean up abandoned pending connections)
+
+**Debt View (`/debt`, `DebtPage.tsx`, `GET /api/v1/debts`):**
+- Active credit cards + loans (mortgages left out on purpose). Owed = card's
+  `calculated_balance` as is (cards are held as money owed); loan = −`calculated_balance`
+  (loans use the normal sign: a £5,000 loan is −5,000). Negative owed = "in credit"
+- Totals per currency, never adding £ to €. Grouped into Credit cards / Loans sections
+- Promotions = the account's active promotions (`promotions.account_id`), with remaining
+  balance, end date, days left and urgency from `_compute_fields()` in the promotions router
+- APR (`accounts.interest_rate`, 0–100) and the account `note` are edited in place, saved on
+  blur via `PUT /accounts/{id}`, nothing sent when unchanged. The Account form shows APR
+  only for credit card / loan / mortgage and omits `interest_rate` otherwise (never clears it)
+- `fmtMoney(amount, currency)` / `currencySymbol()` in `lib/formatting.ts`
 
 **Cash Flow (Annual View):**
 - Opening balance per group per year (editable inline)
@@ -374,7 +387,7 @@ planned = schedule amounts + budget amounts per category per month:
 
 ## Frontend Libraries
 
-- `lib/formatting.ts` — `fmtCurrency()`, `fmtAmount()` (shared Intl.NumberFormat)
+- `lib/formatting.ts` — `fmtCurrency()`, `fmtAmount()` (shared Intl.NumberFormat), `fmtMoney()`, `currencySymbol()`
 - `lib/budgetGroups.ts` — `GROUP_ORDER`
 - `lib/categories.ts` — `sortCategoriesByName()`, `buildCategoryOptions()`
 - `lib/currencies.ts` — `CURRENCIES` dropdown list
