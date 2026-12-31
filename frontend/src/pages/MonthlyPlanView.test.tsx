@@ -18,7 +18,7 @@
 //
 // axios is mocked globally — no real HTTP requests made.
 
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { vi, beforeEach, afterEach, describe, it, expect } from 'vitest'
@@ -786,5 +786,83 @@ describe('MonthlyPlanView', () => {
             URL.createObjectURL = origCreate
             URL.revokeObjectURL = origRevoke
         }
+    })
+
+    // =========================================================================
+    // Planned figures: linked to whatever they're made of
+    // =========================================================================
+
+    describe('planned sources', () => {
+        const showRow = async (overrides: Record<string, unknown>) => {
+            vi.mocked(axios.get).mockResolvedValueOnce({ data: makePlan([overrides]) })
+            render(<MemoryRouter initialEntries={['/plan?year=2026&month=4']}><MonthlyPlanView /></MemoryRouter>)
+            const row = (await screen.findByText('Food & Drink')).closest('tr')!
+            return row.querySelectorAll('td')[1]
+        }
+
+        it('a schedules-only figure links to those schedules', async () => {
+            const cell = await showRow({ budgeted: '0.00', schedules: [makeScheduleRow()] })
+
+            expect(within(cell).getByRole('link', { name: '200.00' }))
+                .toHaveAttribute('href', '/schedules?category_id=cat-1')
+        })
+
+        it('a budget-only figure links to Budgets, not to an empty Schedules page', async () => {
+            const cell = await showRow({ budgeted: '200.00' })
+
+            expect(within(cell).getByRole('link', { name: '200.00' }))
+                .toHaveAttribute('href', '/budgets?year=2026')
+        })
+
+        it('a mixed figure opens a breakdown of schedules, budget and reallocations', async () => {
+            const cell = await showRow({
+                planned: '258.27',
+                budgeted: '100.00',
+                schedules: [makeScheduleRow({ schedule_name: 'TV License Fee', planned: '180.00' })],
+            })
+            await userEvent.click(within(cell).getByRole('button', { name: '258.27' }))
+
+            const dialog = screen.getByRole('dialog', { name: 'Food & Drink · April 2026' })
+            expect(within(dialog).getByRole('link', { name: 'TV License Fee' })).toBeInTheDocument()
+            expect(within(dialog).getByRole('link', { name: 'Budget' }))
+                .toHaveAttribute('href', '/budgets?year=2026')
+            expect(dialog).toHaveTextContent('-21.73')
+        })
+
+        it("Reallocations scrolls to this page's own list and closes the breakdown", async () => {
+            const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+            vi.mocked(axios.get).mockImplementation((url: string) => Promise.resolve({
+                data: url.endsWith('/reallocations')
+                    ? [{ id: 'r1', from_category_id: 'cat-1', to_category_id: 'cat-2', amount: '20.00', reason: 'Trip' }]
+                    : url.includes('/plan/') ? makePlan([{ planned: '80.00', budgeted: '100.00' }]) : [],
+            }))
+            render(<MemoryRouter initialEntries={['/plan?year=2026&month=4']}><MonthlyPlanView /></MemoryRouter>)
+            const heading = await screen.findByText(/reallocations this month/i)
+            await userEvent.click(screen.getByRole('button', { name: '80.00' }))
+            await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Reallocations' }))
+
+            expect(scroll.mock.contexts[0]).toContainElement(heading)
+            expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+            scroll.mockRestore()
+            vi.mocked(axios.get).mockReset()
+        })
+
+        it('a child category gets the breakdown too', async () => {
+            vi.mocked(axios.get).mockResolvedValueOnce({ data: makePlan([
+                { planned: '0.00', budgeted: '0.00' },
+                {
+                    category_id: 'cat-2', category_name: 'Groceries', parent_category_id: 'cat-1',
+                    planned: '300.00', budgeted: '100.00', schedules: [makeScheduleRow()],
+                },
+            ]) })
+            render(<MemoryRouter><MonthlyPlanView /></MemoryRouter>)
+            await userEvent.click(await screen.findByRole('button', { name: '300.00' }))
+
+            expect(screen.getByRole('dialog', { name: /groceries/i })).toBeInTheDocument()
+        })
+
+        it('zero planned still shows as 0.00', async () => {
+            expect(await showRow({ planned: '0.00', budgeted: '0.00' })).toHaveTextContent('0.00')
+        })
     })
 })

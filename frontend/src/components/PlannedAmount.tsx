@@ -1,13 +1,14 @@
 // components/PlannedAmount.tsx
 //
-// An Annual view planned figure, linked to whatever explains it.
+// A planned figure (Annual view or Dashboard), linked to whatever explains it.
 //
 // A planned amount is schedules + budget ± reallocations, so one fixed link
 // to Schedules left budget-only figures on an empty page. Instead, when every
 // part of the figure is explained by one page, the figure links there:
 //   - schedules     → that category's schedules
 //   - budget        → Budgets, on this year
-//   - reallocations → that month's plan (the only page that lists them)
+//   - reallocations → that month's plan (the only page that lists them), or
+//     onShowReallocations when already on it
 // and otherwise it's a button that opens a small breakdown, each source with
 // its own link.
 //
@@ -28,16 +29,20 @@ type Props = {
     sources: PlannedSources
     // Names the breakdown, e.g. "Groceries · Mar 2026"
     title: string
-    // The Annual view's year, so Budgets / the month's plan open on it
+    // The year shown, so Budgets / the month's plan open on it
     year: number
     // A row total (whole year): each month's reallocations get their own line
     wholeYear: boolean
+    // Shown for a zero amount
+    zeroText?: string
+    // Set on the page that lists the reallocations, instead of linking to it
+    onShowReallocations?: () => void
 }
 
 const PANEL_WIDTH = 256
 const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
-function PlannedAmount({ amount, categoryId, sources, title, year, wholeYear }: Props) {
+function PlannedAmount({ amount, categoryId, sources, title, year, wholeYear, zeroText = '—', onShowReallocations }: Props) {
     const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
     const buttonRef = useRef<HTMLButtonElement>(null)
     const panelRef = useRef<HTMLDivElement>(null)
@@ -79,7 +84,7 @@ function PlannedAmount({ amount, categoryId, sources, title, year, wholeYear }: 
     }, [open])
 
     const n = parseFloat(amount)
-    if (n === 0) return <>—</>
+    if (n === 0) return <>{zeroText}</>
 
     const schedulesHref = `/schedules?${new URLSearchParams({ category_id: categoryId }).toString()}`
     const budgetsHref = `/budgets?${new URLSearchParams({ year: String(year) }).toString()}`
@@ -95,6 +100,13 @@ function PlannedAmount({ amount, categoryId, sources, title, year, wholeYear }: 
     if (targets.length === 0) return <>{fmtCurrency(n)}</>
     if (targets.length === 1) {
         const [{ href, hint }] = targets
+        if (sources.reallocations.length > 0 && onShowReallocations) {
+            return (
+                <button type="button" onClick={onShowReallocations} className="hover:underline cursor-pointer" title={hint}>
+                    {fmtCurrency(n)}
+                </button>
+            )
+        }
         return <Link to={href} className="hover:underline" title={hint}>{fmtCurrency(n)}</Link>
     }
 
@@ -137,9 +149,19 @@ function PlannedAmount({ amount, categoryId, sources, title, year, wholeYear }: 
                         )}
                         {sources.reallocations.map(r => (
                             <li key={r.month} className="flex justify-between gap-3">
-                                <Link to={monthPlanHref(r.month)} className="text-sky-400 hover:underline">
-                                    {wholeYear ? `Reallocations (${MONTH_ABBR[r.month - 1]})` : 'Reallocations'}
-                                </Link>
+                                {onShowReallocations ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => { setPosition(null); onShowReallocations() }}
+                                        className="text-sky-400 hover:underline cursor-pointer"
+                                    >
+                                        Reallocations
+                                    </button>
+                                ) : (
+                                    <Link to={monthPlanHref(r.month)} className="text-sky-400 hover:underline">
+                                        {wholeYear ? `Reallocations (${MONTH_ABBR[r.month - 1]})` : 'Reallocations'}
+                                    </Link>
+                                )}
                                 <span className="text-slate-200 tabular-nums">{fmtCurrency(r.amount)}</span>
                             </li>
                         ))}

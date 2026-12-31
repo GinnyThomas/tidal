@@ -1,6 +1,6 @@
 // lib/plannedSources.ts
 //
-// Where an Annual view planned figure comes from.
+// Where a planned figure (Annual view or Dashboard) comes from.
 //
 // The backend's planned amount per category per month is
 //     schedules + budget (override or default) ± reallocations
@@ -12,7 +12,7 @@
 //
 // Maths in whole pennies so the remainder never shows float drift (0.1 + 0.2).
 
-import type { AnnualPlan } from './planTypes'
+import type { AnnualPlan, PlanRow } from './planTypes'
 
 export type PlannedSources = {
     // Schedules contributing a non-zero amount, sorted by name
@@ -39,7 +39,7 @@ const toPence = (amount: string) => Math.round(parseFloat(amount) * 100)
  * Index a whole plan once, then look up any category's month (0 = January) or
  * year (null) cheaply. The Annual view calls the lookup for every cell.
  */
-export function indexPlannedSources(plan: AnnualPlan): PlannedSourcesLookup {
+export function indexPlannedSources(plan: { months: { rows: PlanRow[] }[] }): PlannedSourcesLookup {
     // categoryId → its 12 months (undefined where the category has no row)
     const byCategory = new Map<string, (MonthPence | undefined)[]>()
 
@@ -100,4 +100,13 @@ export function indexPlannedSources(plan: AnnualPlan): PlannedSourcesLookup {
  */
 export function plannedSources(plan: AnnualPlan, categoryId: string, monthIdx: number | null): PlannedSources {
     return indexPlannedSources(plan)(categoryId, monthIdx)
+}
+
+/**
+ * One row of a single month's plan (the Dashboard). @param month  1-based
+ */
+export function rowPlannedSources(row: PlanRow, month: number): PlannedSources {
+    const sources = indexPlannedSources({ months: [{ rows: [row] }] })(row.category_id, 0)
+    // The index numbers months by position; this one-month plan is `month`
+    return { ...sources, reallocations: sources.reallocations.map(r => ({ ...r, month })) }
 }
