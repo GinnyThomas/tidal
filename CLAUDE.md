@@ -42,9 +42,9 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 
 ---
 
-## All Phases Complete — 1186 Tests
+## All Phases Complete — 1189 Tests
 
-**493 backend (+13 skipped locally, mostly Postgres-only) · 693 frontend · 1186 total**
+**496 backend (+13 skipped locally, mostly Postgres-only) · 693 frontend · 1189 total**
 
 - ✅ Phase 0-7: Walking skeleton through Reallocation
 - ✅ Phase 8: Styling, mobile, demo account, annual view, drill-downs
@@ -405,7 +405,9 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 - `next_occurrence` computed via `get_next_occurrence()` in plan service
 - 0-based month arithmetic to avoid off-by-one errors
 - "Add now" button pre-populates AddTransactionForm, scrolls to form
-- `category_is_income` included in ScheduleResponse for correct income/expense type
+- `category_is_income` included in ScheduleResponse for correct income/expense type ("Add now"); it and
+  catch-up count a category as income if it or its parent is (`income_category_ids()` in
+  `services/categories.py`, shared with the plan)
 - Plan includes inactive schedules (past months are history), bounded by
   `effective_end_date()` (`services/plan.py`) = min(`end_date`, `deactivated_on`) when inactive.
   `_set_active()` sets `deactivated_on` = today on active → inactive (toggle, PUT or create)
@@ -528,4 +530,4 @@ cd backend && ./scripts/refresh_demo.sh
 
 ---
 
-*Last updated: December 2026 — 1186 tests · Live at tidal-vert.vercel.app*
+*Last updated: December 2026 — 1189 tests · Live at tidal-vert.vercel.app*

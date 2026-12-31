@@ -52,6 +52,7 @@ from app.models.reallocation import Reallocation
 from app.models.schedule import Schedule
 from app.models.transaction import Transaction
 from app.schemas.plan import MonthlyPlan, PlanRow, ScheduleRow
+from app.services.categories import income_category_ids
 
 
 # =============================================================================
@@ -286,23 +287,6 @@ def get_next_occurrence(schedule: Schedule, reference_date: date | None = None) 
 # =============================================================================
 
 
-def _income_category_ids(user_id: uuid.UUID, db: Session) -> set[uuid.UUID]:
-    """
-    Ids of the user's income categories: is_income itself, or its parent is.
-
-    Mirrors incomeCategoryIds() in the frontend's lib/cashFlow.ts, which
-    decides whether a row's actual is added to or subtracted from the balance.
-    The two must agree, or an amount would count in the wrong direction.
-    """
-    categories = (
-        db.query(Category.id, Category.parent_category_id, Category.is_income)
-        .filter(Category.user_id == user_id, Category.deleted_at.is_(None))
-        .all()
-    )
-    flagged = {c.id for c in categories if c.is_income}
-    return flagged | {c.id for c in categories if c.parent_category_id in flagged}
-
-
 def _signed_amount(
     amount: Decimal, transaction_type: str, is_income_category: bool
 ) -> Decimal:
@@ -525,7 +509,7 @@ def get_monthly_plan(
             return
         bucket[cat_id] = bucket.get(cat_id, Decimal("0")) + amount
 
-    income_ids = _income_category_ids(user_id, db)
+    income_ids = income_category_ids(user_id, db)
 
     for txn in transactions:
         if txn.status in ("cleared", "reconciled"):

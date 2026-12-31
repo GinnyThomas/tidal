@@ -848,3 +848,79 @@ def test_effective_end_inactive_is_the_earlier_of_the_two() -> None:
 
 def test_effective_end_inactive_without_deactivated_on_falls_back_to_end_date() -> None:
     assert effective_end_date(_sched(False, None, None)) is None
+
+
+# =============================================================================
+# Income inherited from the parent category
+# =============================================================================
+
+
+def _income_child_schedule(test_client, token: str, account_id: str) -> tuple[str, dict]:
+    """
+    A £60 monthly schedule on "Tips": not flagged as income itself, but a
+    child of "Earnings", which is. Returns (category_id, schedule).
+    """
+    ids = {}
+    for name, extra in (("Earnings", {"is_income": True}), ("Tips", {})):
+        if name == "Tips":
+            extra = {"parent_category_id": ids["Earnings"]}
+        response = test_client.post(
+            "/api/v1/categories", json={"name": name, **extra}, headers=_auth_headers(token),
+        )
+        assert response.status_code == 201, response.json()
+        ids[name] = response.json()["id"]
+    schedule = _create_schedule(
+        test_client, token, account_id, ids["Tips"], amount="60.00", start_date="2026-01-15",
+    )
+    return ids["Tips"], schedule
+
+
+def _catch_up(test_client, token: str, today: str) -> None:
+    response = test_client.post(
+        "/api/v1/schedules/catch-up", json={"today": today}, headers=_auth_headers(token),
+    )
+    assert response.status_code == 200, response.json()
+
+
+def test_catchup_child_of_income_category_creates_income(test_client) -> None:
+    """Money in, so it counts towards the plan's income rather than against it."""
+    token, account_id, _ = _setup(test_client)
+    category_id, _ = _income_child_schedule(test_client, token, account_id)
+
+    _catch_up(test_client, token, "2026-01-20")
+
+    txs = test_client.get("/api/v1/transactions", headers=_auth_headers(token)).json()["items"]
+    assert [tx["transaction_type"] for tx in txs] == ["income"]
+    plan = test_client.get("/api/v1/plan/2026/1", headers=_auth_headers(token)).json()
+    row = next(r for r in plan["rows"] if r["category_id"] == category_id)
+    assert row["pending"] == "60.00"
+
+
+def test_schedule_responses_inherit_category_is_income(test_client) -> None:
+    """"Add now" picks income or expense from this flag, on every endpoint."""
+    token, account_id, _ = _setup(test_client)
+    _, created = _income_child_schedule(test_client, token, account_id)
+    url = f"/api/v1/schedules/{created['id']}"
+    headers = _auth_headers(token)
+
+    assert created["category_is_income"] is True
+    assert test_client.get("/api/v1/schedules", headers=headers).json()[0]["category_is_income"] is True
+    assert test_client.get(url, headers=headers).json()["category_is_income"] is True
+    assert test_client.put(url, json={"note": "x"}, headers=headers).json()["category_is_income"] is True
+    assert test_client.patch(f"{url}/toggle-active", headers=headers).json()["category_is_income"] is True
+
+
+def test_catchup_deleted_income_category_still_creates_income(test_client) -> None:
+    """Deleting a category doesn't turn its scheduled money in into money out."""
+    token, account_id, _ = _setup(test_client)
+    headers = _auth_headers(token)
+    category_id = test_client.post(
+        "/api/v1/categories", json={"name": "Old job", "is_income": True}, headers=headers,
+    ).json()["id"]
+    _create_schedule(test_client, token, account_id, category_id, start_date="2026-01-15")
+    assert test_client.delete(f"/api/v1/categories/{category_id}", headers=headers).status_code == 204
+
+    _catch_up(test_client, token, "2026-01-20")
+
+    txs = test_client.get("/api/v1/transactions", headers=headers).json()["items"]
+    assert [tx["transaction_type"] for tx in txs] == ["income"]
