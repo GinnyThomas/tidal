@@ -24,12 +24,14 @@ import React from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import Layout from '../components/Layout'
 import AddReallocationForm from '../components/AddReallocationForm'
+import PlannedAmount from '../components/PlannedAmount'
 import { annualPlanCache } from '../lib/annualPlanCache'
 import { getApiBaseUrl } from '../lib/api'
 import { fmtCurrency } from '../lib/formatting'
 import { GROUP_ORDER, defaultGroupCurrency } from '../lib/budgetGroups'
 import { intParam } from '../lib/urlParams'
 import { buildCsvContent, downloadCsv } from '../lib/csvExport'
+import { rowPlannedSources } from '../lib/plannedSources'
 import { monthTotals, totalsByCurrency } from '../lib/planTotals'
 import type { ColumnTotals, MonthTotals } from '../lib/planTotals'
 
@@ -51,6 +53,7 @@ type PlanRow = {
     remaining: string
     pending: string
     schedules: ScheduleRow[]
+    budgeted?: string
     group: string | null
     is_income: boolean
 }
@@ -155,6 +158,11 @@ function MonthlyPlanView() {
         reason: string
     }
     const [reallocations, setReallocations] = useState<Reallocation[]>([])
+    const [reallocationsFailed, setReallocationsFailed] = useState(false)
+    // Always rendered, so a planned figure's "Reallocations" has somewhere to go
+    const reallocationsRef = useRef<HTMLDivElement>(null)
+    // Numbers each request, so a late reply for a month the page has left is ignored
+    const reallocationsRequest = useRef(0)
 
     const fetchPlan = async (y: number, m: number, group: string = '') => {
         const token = localStorage.getItem('access_token')
@@ -188,11 +196,17 @@ function MonthlyPlanView() {
     // Fetch reallocation history for the current month
     const fetchReallocations = () => {
         const token = localStorage.getItem('access_token')
+        const request = ++reallocationsRequest.current
         setReallocations([])
+        setReallocationsFailed(false)
         axios.get(`${getApiBaseUrl()}/api/v1/reallocations`, {
             headers: { Authorization: `Bearer ${token}` },
             params: { year, month },
-        }).then(res => setReallocations(res.data)).catch(() => setReallocations([]))
+        }).then(res => {
+            if (request === reallocationsRequest.current) setReallocations(res.data)
+        }).catch(() => {
+            if (request === reallocationsRequest.current) setReallocationsFailed(true)
+        })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     useEffect(() => { fetchReallocations() }, [year, month])
@@ -372,6 +386,22 @@ function MonthlyPlanView() {
         }
     }
 
+    // Planned figure linked to its source, or a breakdown when it has several.
+    // Keyed by month so an open breakdown closes when the page moves month.
+    const renderPlanned = (row: PlanRow) => (
+        <PlannedAmount
+            key={`${year}-${month}`}
+            amount={row.planned}
+            categoryId={row.category_id}
+            sources={rowPlannedSources(row, month)}
+            title={`${row.category_name} · ${formatMonth(year, month)}`}
+            year={year}
+            wholeYear={false}
+            zeroText="0.00"
+            onShowReallocations={() => reallocationsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+        />
+    )
+
     // Renders individual schedule rows beneath a category when expanded.
     // Each row shows the schedule name and its planned contribution.
     // Actual, remaining, and pending are shown as "—" since we don't track
@@ -433,9 +463,7 @@ function MonthlyPlanView() {
                         </div>
                     </td>
                     <td className="px-4 py-3 text-right text-sky-400">
-                        {parseFloat(parent.planned) !== 0 ? (
-                            <Link to={`/schedules?${new URLSearchParams({ category_id: parent.category_id }).toString()}`} className="hover:underline">{fmtAmount(parent.planned)}</Link>
-                        ) : fmtAmount(parent.planned)}
+                        {renderPlanned(parent)}
                     </td>
                     <td className="px-4 py-3 text-right text-teal-400">
                         {parseFloat(parent.actual) !== 0 ? (
@@ -496,9 +524,7 @@ function MonthlyPlanView() {
                                     </div>
                                 </td>
                                 <td className="px-4 py-2.5 text-right text-sky-400/80 text-sm">
-                                    {parseFloat(child.planned) !== 0 ? (
-                                        <Link to={`/schedules?${new URLSearchParams({ category_id: child.category_id }).toString()}`} className="hover:underline">{fmtAmount(child.planned)}</Link>
-                                    ) : fmtAmount(child.planned)}
+                                    {renderPlanned(child)}
                                 </td>
                                 <td className="px-4 py-2.5 text-right text-teal-400/80 text-sm">
                                     {parseFloat(child.actual) !== 0 ? (
@@ -736,6 +762,15 @@ function MonthlyPlanView() {
                 )}
 
                 {/* Reallocation history for this month */}
+                <div ref={reallocationsRef}>
+                {reallocationsFailed && (
+                    <p role="alert" className="mt-6 text-sm text-coral-400 no-print">
+                        Could not load this month's reallocations.{' '}
+                        <button type="button" onClick={fetchReallocations} className="text-sky-400 hover:underline cursor-pointer">
+                            Try again
+                        </button>
+                    </p>
+                )}
                 {reallocations.length > 0 && (
                     <div className="mt-6">
                         <h3 className="text-sm font-semibold text-slate-400 mb-3 uppercase tracking-wider">
@@ -766,6 +801,7 @@ function MonthlyPlanView() {
                         })()}
                     </div>
                 )}
+                </div>
             </div>
         </Layout>
     )

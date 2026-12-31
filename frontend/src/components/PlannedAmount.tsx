@@ -1,23 +1,26 @@
 // components/PlannedAmount.tsx
 //
-// An Annual view planned figure, linked to whatever explains it.
+// A planned figure (Annual view or Dashboard), linked to whatever explains it.
 //
 // A planned amount is schedules + budget ± reallocations, so one fixed link
 // to Schedules left budget-only figures on an empty page. Instead, when every
 // part of the figure is explained by one page, the figure links there:
 //   - schedules     → that category's schedules
 //   - budget        → Budgets, on this year
-//   - reallocations → that month's plan (the only page that lists them)
+//   - reallocations → that month's plan (the only page that lists them), or
+//     onShowReallocations when already on it
 // and otherwise it's a button that opens a small breakdown, each source with
 // its own link.
 //
 // The breakdown is position: fixed (measured from the button) so the table's
 // horizontal scroller can't clip it, and re-measured on scroll/resize so it
 // stays under its cell (closing on scroll instead was too touchy: clicking a
-// half-visible cell scrolls the page). It closes on Escape (focus back to the
+// half-visible cell scrolls the page). It opens above the figure when there's
+// no room below, since the last rows sit near the bottom of the window. It closes on Escape (focus back to the
 // button) or a click outside.
 
 import { useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Link } from 'react-router-dom'
 import { fmtCurrency } from '../lib/formatting'
 import type { PlannedSources } from '../lib/plannedSources'
@@ -28,27 +31,43 @@ type Props = {
     sources: PlannedSources
     // Names the breakdown, e.g. "Groceries · Mar 2026"
     title: string
-    // The Annual view's year, so Budgets / the month's plan open on it
+    // The year shown, so Budgets / the month's plan open on it
     year: number
     // A row total (whole year): each month's reallocations get their own line
     wholeYear: boolean
+    // Shown for a zero amount. Still opens the breakdown if its sources cancel
+    // out (e.g. a budget that was all reallocated)
+    zeroText?: string
+    // Set on the page that lists the reallocations, instead of linking to it
+    onShowReallocations?: () => void
 }
 
 const PANEL_WIDTH = 256
+const GAP = 4    // between the figure and the panel
+const MARGIN = 8 // between the panel and the edge of the window
 const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 
-function PlannedAmount({ amount, categoryId, sources, title, year, wholeYear }: Props) {
-    const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
+function PlannedAmount({ amount, categoryId, sources, title, year, wholeYear, zeroText = '—', onShowReallocations }: Props) {
+    const [position, setPosition] = useState<{ top: number; left: number; maxHeight: number } | null>(null)
     const buttonRef = useRef<HTMLButtonElement>(null)
     const panelRef = useRef<HTMLDivElement>(null)
     const open = position !== null
 
-    // Right-align under the button, kept on screen
+    // Right-align under the button (or over it, if that's where it fits), kept
+    // on screen. Too tall for either side: the roomier one, scrolling inside.
     const measure = () => {
         const rect = buttonRef.current?.getBoundingClientRect()
         if (!rect) return null
-        const left = Math.max(8, Math.min(rect.right - PANEL_WIDTH, window.innerWidth - PANEL_WIDTH - 8))
-        return { top: rect.bottom + 4, left }
+        const left = Math.max(MARGIN, Math.min(rect.right - PANEL_WIDTH, window.innerWidth - PANEL_WIDTH - MARGIN))
+        // Full height even while maxHeight is cutting it short (0 = not open yet)
+        const panel = panelRef.current
+        const height = panel ? panel.scrollHeight + panel.offsetHeight - panel.clientHeight : 0
+        const below = window.innerHeight - rect.bottom - GAP - MARGIN
+        const above = rect.top - GAP - MARGIN
+        if (height > below && above > below) {
+            return { top: rect.top - GAP - Math.min(height, above), left, maxHeight: above }
+        }
+        return { top: rect.bottom + GAP, left, maxHeight: below }
     }
 
     useEffect(() => {
@@ -79,7 +98,7 @@ function PlannedAmount({ amount, categoryId, sources, title, year, wholeYear }: 
     }, [open])
 
     const n = parseFloat(amount)
-    if (n === 0) return <>—</>
+    const label = n === 0 ? zeroText : fmtCurrency(n)
 
     const schedulesHref = `/schedules?${new URLSearchParams({ category_id: categoryId }).toString()}`
     const budgetsHref = `/budgets?${new URLSearchParams({ year: String(year) }).toString()}`
@@ -92,13 +111,27 @@ function PlannedAmount({ amount, categoryId, sources, title, year, wholeYear }: 
         ...(sources.budget !== 0 ? [{ href: budgetsHref, hint: 'From your budget' }] : []),
         ...sources.reallocations.map(r => ({ href: monthPlanHref(r.month), hint: 'From reallocations' })),
     ]
-    if (targets.length === 0) return <>{fmtCurrency(n)}</>
+    if (targets.length === 0) return <>{label}</>
     if (targets.length === 1) {
         const [{ href, hint }] = targets
-        return <Link to={href} className="hover:underline" title={hint}>{fmtCurrency(n)}</Link>
+        if (sources.reallocations.length > 0 && onShowReallocations) {
+            return (
+                <button type="button" onClick={onShowReallocations} className="hover:underline cursor-pointer" title={hint}>
+                    {label}
+                </button>
+            )
+        }
+        return <Link to={href} className="hover:underline" title={hint}>{label}</Link>
     }
 
-    const toggle = () => setPosition(open ? null : measure())
+    const toggle = () => {
+        if (open) return setPosition(null)
+        // The panel's height is only known once it has rendered, so render it
+        // (flushSync: right now), then measure again. Both happen before the
+        // browser paints, so there's no visible jump.
+        flushSync(() => setPosition(measure()))
+        setPosition(measure())
+    }
 
     return (
         <>
@@ -111,15 +144,15 @@ function PlannedAmount({ amount, categoryId, sources, title, year, wholeYear }: 
                 title="From more than one source — click for the breakdown"
                 className="hover:underline decoration-dotted cursor-pointer"
             >
-                {fmtCurrency(n)}
+                {label}
             </button>
             {open && (
                 <div
                     ref={panelRef}
                     role="dialog"
                     aria-label={title}
-                    style={{ top: position.top, left: position.left, width: PANEL_WIDTH }}
-                    className="fixed z-50 rounded-lg border border-ocean-600 bg-ocean-900 shadow-xl p-3 text-left text-sm"
+                    style={{ top: position.top, left: position.left, width: PANEL_WIDTH, maxHeight: position.maxHeight }}
+                    className="fixed z-50 overflow-y-auto rounded-lg border border-ocean-600 bg-ocean-900 shadow-xl p-3 text-left text-sm"
                 >
                     <p className="text-slate-400 text-xs font-semibold mb-2">{title}</p>
                     <ul className="space-y-1">
@@ -137,9 +170,19 @@ function PlannedAmount({ amount, categoryId, sources, title, year, wholeYear }: 
                         )}
                         {sources.reallocations.map(r => (
                             <li key={r.month} className="flex justify-between gap-3">
-                                <Link to={monthPlanHref(r.month)} className="text-sky-400 hover:underline">
-                                    {wholeYear ? `Reallocations (${MONTH_ABBR[r.month - 1]})` : 'Reallocations'}
-                                </Link>
+                                {onShowReallocations ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => { setPosition(null); onShowReallocations() }}
+                                        className="text-sky-400 hover:underline cursor-pointer"
+                                    >
+                                        Reallocations
+                                    </button>
+                                ) : (
+                                    <Link to={monthPlanHref(r.month)} className="text-sky-400 hover:underline">
+                                        {wholeYear ? `Reallocations (${MONTH_ABBR[r.month - 1]})` : 'Reallocations'}
+                                    </Link>
+                                )}
                                 <span className="text-slate-200 tabular-nums">{fmtCurrency(r.amount)}</span>
                             </li>
                         ))}

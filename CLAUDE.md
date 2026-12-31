@@ -267,7 +267,7 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
   its Expenses and Income halves
 - Rows show a category if it has any shown OR planned amount, so an unspent budget in
   a past month stays visible (as —). Row totals link only while no month shows actuals
-- Planned figures link to their source (`PlannedAmount.tsx`, maths in `lib/plannedSources.ts`):
+- Planned figures (here and on the Dashboard) link to their source (`PlannedAmount.tsx`, maths in `lib/plannedSources.ts`):
   schedules → `/schedules?category_id=`, budget → `/budgets?year=`, reallocations →
   `/plan?year=&month=` (the only page listing them); more than one → a breakdown popover.
   Backend `PlanRow.budgeted` = the budget part of planned; reallocations = planned −
