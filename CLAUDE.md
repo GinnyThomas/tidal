@@ -42,9 +42,9 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 
 ---
 
-## All Phases Complete — 1179 Tests
+## All Phases Complete — 1180 Tests
 
-**487 backend (+13 skipped locally, mostly Postgres-only) · 692 frontend · 1179 total**
+**487 backend (+13 skipped locally, mostly Postgres-only) · 693 frontend · 1180 total**
 
 - ✅ Phase 0-7: Walking skeleton through Reallocation
 - ✅ Phase 8: Styling, mobile, demo account, annual view, drill-downs
@@ -156,6 +156,8 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 **Phone Layout (below 640px, end of `index.css`):**
 - Dashboard: `.plan-table` stacks each row (name on one line, its four figures below), so nothing slides
   sideways; the page scrolls and the headings pin under the nav (`top: 4rem` = nav height)
+  Below 360px the figures get smaller, so five-figure amounts fit. Reallocate scrolls its form into view,
+  as it opens above the table
 - Annual: `.annual-table` still slides, with narrower pinned categories and months (about three fit)
 - These rules are unlayered on purpose, so they beat the cells' Tailwind padding / text-size classes
 
@@ -521,4 +523,4 @@ cd backend && ./scripts/refresh_demo.sh
 
 ---
 
-*Last updated: December 2026 — 1179 tests · Live at tidal-vert.vercel.app*
+*Last updated: December 2026 — 1180 tests · Live at tidal-vert.vercel.app*

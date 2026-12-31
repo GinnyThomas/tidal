@@ -18,7 +18,7 @@
 // jsdom does not compute CSS class rules, only inline styles.
 
 import axios from 'axios'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import React from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
@@ -145,6 +145,7 @@ function MonthlyPlanView() {
     const [filterGroup, setFilterGroup] = useState('')
     // Reallocation form — which category is being reallocated from (null = form closed)
     const [reallocatingFrom, setReallocatingFrom] = useState<PlanRow | null>(null)
+    const reallocationFormRef = useRef<HTMLDivElement>(null)
     // Reallocation history for the current month
     type Reallocation = {
         id: string
@@ -215,6 +216,14 @@ function MonthlyPlanView() {
         }).catch(() => { if (!stale) setGroupCurrencies(new Map()) })
         return () => { stale = true }
     }, [year])
+
+    // The form opens above the table. On phones the page itself scrolls, so from
+    // a row further down it would open off-screen: bring it into view (after a
+    // short wait, so it has rendered).
+    const openReallocation = (row: PlanRow) => {
+        setReallocatingFrom(row)
+        setTimeout(() => reallocationFormRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
+    }
 
     const handleReallocationAdded = () => {
         setReallocatingFrom(null)
@@ -415,7 +424,7 @@ function MonthlyPlanView() {
                                 {parent.category_name}
                             </div>
                             <button
-                                onClick={() => setReallocatingFrom(parent)}
+                                onClick={() => openReallocation(parent)}
                                 className="text-xs px-1.5 py-0.5 rounded text-slate-500 hover:text-sky-400 hover:bg-ocean-700 transition-colors cursor-pointer"
                                 aria-label={`Reallocate from ${parent.category_name}`}
                             >
@@ -478,7 +487,7 @@ function MonthlyPlanView() {
                                             {child.category_name}
                                         </div>
                                         <button
-                                            onClick={() => setReallocatingFrom(child)}
+                                            onClick={() => openReallocation(child)}
                                             className="text-xs px-1.5 py-0.5 rounded text-slate-500 hover:text-sky-400 hover:bg-ocean-700 transition-colors cursor-pointer"
                                             aria-label={`Reallocate from ${child.category_name}`}
                                         >
@@ -606,7 +615,7 @@ function MonthlyPlanView() {
 
                 {/* Reallocation form — shown when a Reallocate button is clicked */}
                 {reallocatingFrom && (
-                    <div className="mb-6">
+                    <div ref={reallocationFormRef} className="mb-6">
                         <AddReallocationForm
                             key={reallocatingFrom.category_id}
                             fromCategoryId={reallocatingFrom.category_id}
