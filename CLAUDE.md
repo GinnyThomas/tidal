@@ -143,6 +143,7 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 **Installable App:**
 - `public/manifest.webmanifest` + icons + Apple tags in `index.html`. Starts at `/dashboard`
   (`/` always goes to `/login`, even when signed in). PNGs are rendered from the `icon.svg` artwork
+- Browser tab icon = `favicon.svg`: the 🌊 emoji as text, so it matches the header logo on every device
 - No service worker yet, on purpose: not needed to install, and it can serve stale code.
   It arrives with offline mode
 - "Keep me signed in" on login → `remember_me` → `REMEMBER_ME_EXPIRE_DAYS` (30) token with a
