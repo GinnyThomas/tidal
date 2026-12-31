@@ -143,7 +143,9 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 
 **Installable App:**
 - `public/manifest.webmanifest` + icons + Apple tags in `index.html`. Starts at `/dashboard`
-  (`/` always goes to `/login`, even when signed in). PNGs are rendered from the `icon.svg` artwork
+  (`/` always goes to `/login`, even when signed in). Home screen icons = the 🌊 emoji on navy,
+  as PNGs (`icon.svg` is the same artwork): they must be fixed images, so they use Google's Noto wave on every device.
+  Bump `?v=` in `index.html` + the manifest when they change
 - Browser tab icon = `favicon.svg`: the 🌊 emoji as text, so it matches the header logo on every device
 - No service worker yet, on purpose: not needed to install, and it can serve stale code.
   It arrives with offline mode
