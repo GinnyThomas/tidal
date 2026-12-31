@@ -42,9 +42,9 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 
 ---
 
-## All Phases Complete — 1185 Tests
+## All Phases Complete — 1186 Tests
 
-**493 backend (+13 skipped locally, mostly Postgres-only) · 692 frontend · 1185 total**
+**493 backend (+13 skipped locally, mostly Postgres-only) · 693 frontend · 1186 total**
 
 - ✅ Phase 0-7: Walking skeleton through Reallocation
 - ✅ Phase 8: Styling, mobile, demo account, annual view, drill-downs
@@ -143,7 +143,9 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 
 **Installable App:**
 - `public/manifest.webmanifest` + icons + Apple tags in `index.html`. Starts at `/dashboard`
-  (`/` always goes to `/login`, even when signed in). PNGs are rendered from the `icon.svg` artwork
+  (`/` always goes to `/login`, even when signed in). Home screen icons = the 🌊 emoji on navy,
+  as PNGs (`icon.svg` is the same artwork): they must be fixed images, so they use Google's Noto wave on every device.
+  Bump `?v=` in `index.html` + the manifest when they change
 - Browser tab icon = `favicon.svg`: the 🌊 emoji as text, so it matches the header logo on every device
 - No service worker yet, on purpose: not needed to install, and it can serve stale code.
   It arrives with offline mode
@@ -152,6 +154,14 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 - `/change-password` bumps `token_version` (every other device is signed out: the way to cut off
   a lost phone) and returns a fresh token for this device. 403 for the public demo account
   (`app/demo.py`), and its nav link is hidden: one visitor could otherwise lock out the rest
+
+**Phone Layout (below 640px, end of `index.css`):**
+- Dashboard: `.plan-table` stacks each row (name on one line, its four figures below), so nothing slides
+  sideways; the page scrolls and the headings pin under the nav (`top: 4rem` = nav height)
+  Below 360px the figures get smaller, so five-figure amounts fit. Reallocate scrolls its form into view,
+  as it opens above the table
+- Annual: `.annual-table` still slides, with narrower pinned categories and months (about three fit)
+- These rules are unlayered on purpose, so they beat the cells' Tailwind padding / text-size classes
 
 **Bank Feeds (step 1 of 3 — `/bank-feeds`, `BankFeedsPage.tsx`):**
 - Two providers. **Enable Banking** (licensed aggregator; free "restricted" mode for
@@ -518,4 +528,4 @@ cd backend && ./scripts/refresh_demo.sh
 
 ---
 
-*Last updated: December 2026 — 1185 tests · Live at tidal-vert.vercel.app*
+*Last updated: December 2026 — 1186 tests · Live at tidal-vert.vercel.app*
