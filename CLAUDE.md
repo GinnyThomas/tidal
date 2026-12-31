@@ -42,9 +42,9 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 
 ---
 
-## All Phases Complete — 1130 Tests
+## All Phases Complete — 1136 Tests
 
-**460 backend (+13 skipped locally, mostly Postgres-only) · 670 frontend · 1130 total**
+**460 backend (+13 skipped locally, mostly Postgres-only) · 676 frontend · 1136 total**
 
 - ✅ Phase 0-7: Walking skeleton through Reallocation
 - ✅ Phase 8: Styling, mobile, demo account, annual view, drill-downs
@@ -406,7 +406,8 @@ planned = schedule amounts + budget amounts per category per month:
 - `lib/planTypes.ts` — `AnnualPlan` / `MonthlyPlan` / `PlanRow` response types
 - `lib/csvExport.ts` — `escapeCsvCell()`, `buildCsvContent()`, `downloadCsv()`
 - `lib/annualPlanCache.ts` — session cache, invalidated on mutations/logout
-- `lib/axiosConfig.ts` — 401 handler + JWT auto-refresh (past half the token's life)
+- `lib/axiosConfig.ts` — 401 handler + JWT auto-refresh (past half the token's life). Both ignore
+  responses to a token that has since been replaced or removed
 - `lib/installedApp.ts` — `isInstalledApp()`: opened from the home screen icon, not a browser tab
 - `lib/api.ts` — `getApiBaseUrl()`
 - `lib/wait.ts` — `wait(ms)` (own module so tests can mock delays)
@@ -495,4 +496,4 @@ cd backend && ./scripts/refresh_demo.sh
 
 ---
 
-*Last updated: December 2026 — 1130 tests · Live at tidal-vert.vercel.app*
+*Last updated: December 2026 — 1136 tests · Live at tidal-vert.vercel.app*

@@ -7,8 +7,9 @@
 // for other test files.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
-import axios from 'axios'
-import { decodeJwtPayload, checkAndRefreshToken } from './axiosConfig'
+import axios, { AxiosError, AxiosHeaders } from 'axios'
+import type { InternalAxiosRequestConfig } from 'axios'
+import { decodeJwtPayload, checkAndRefreshToken, endsSession } from './axiosConfig'
 import { getApiBaseUrl } from './api'
 
 /**
@@ -118,5 +119,57 @@ describe('axiosConfig', () => {
         checkAndRefreshToken()
 
         expect(postSpy).not.toHaveBeenCalled()
+    })
+
+    // The user can log out, or change their password, while a refresh is in flight.
+    it.each([
+        ['logging out', null],
+        ['a password change', 'token-from-password-change'],
+    ])('a late refresh response does not undo %s', async (_what, storedMeanwhile) => {
+        localStorage.setItem('access_token', fakeJwt(Date.now() / 1000 + 300))
+        let respond!: (response: unknown) => void
+        vi.spyOn(axios, 'post').mockReturnValueOnce(new Promise(resolve => { respond = resolve }))
+
+        checkAndRefreshToken()
+        if (storedMeanwhile) localStorage.setItem('access_token', storedMeanwhile)
+        else localStorage.removeItem('access_token')
+        respond({ data: { access_token: 'late-token' } })
+        await new Promise(r => setTimeout(r, 0))
+
+        expect(localStorage.getItem('access_token')).toBe(storedMeanwhile)
+    })
+
+    // =========================================================================
+    // Which errors end the session
+    // =========================================================================
+
+    function failedRequest(status: number, sentToken: string | null, path = '/accounts'): AxiosError {
+        const config: InternalAxiosRequestConfig = {
+            url: `${getApiBaseUrl()}/api/v1${path}`,
+            headers: new AxiosHeaders({ Authorization: `Bearer ${sentToken}` }),
+        }
+        const response = { status, data: {}, statusText: '', headers: {}, config }
+        return new AxiosError('failed', undefined, config, undefined, response)
+    }
+
+    it('a 401 for the stored token ends the session', () => {
+        localStorage.setItem('access_token', 'current')
+        expect(endsSession(failedRequest(401, 'current'))).toBe(true)
+    })
+
+    it('a 401 for a token that has since been replaced does not', () => {
+        localStorage.setItem('access_token', 'new')
+        expect(endsSession(failedRequest(401, 'old'))).toBe(false)
+    })
+
+    it('a 401 with no token stored does: they logged out in another tab', () => {
+        // Pages build the header from localStorage, so this sends "Bearer null".
+        expect(endsSession(failedRequest(401, null))).toBe(true)
+    })
+
+    it('other errors, and a wrong password at login, do not', () => {
+        localStorage.setItem('access_token', 'current')
+        expect(endsSession(failedRequest(500, 'current'))).toBe(false)
+        expect(endsSession(failedRequest(401, 'current', '/auth/login'))).toBe(false)
     })
 })

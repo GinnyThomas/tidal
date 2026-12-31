@@ -6,6 +6,7 @@
 //   Import this file once in main.tsx — the import registers interceptors.
 
 import axios from 'axios'
+import type { AxiosError } from 'axios'
 import { getApiBaseUrl } from './api'
 
 let isRefreshing = false
@@ -47,11 +48,31 @@ export function checkAndRefreshToken(): void {
             headers: { Authorization: `Bearer ${token}` },
         }).then(res => {
             const newToken = res.data?.access_token
-            if (newToken) localStorage.setItem('access_token', newToken)
+            // Skip it if the user logged out or changed their password meanwhile:
+            // storing it would undo that.
+            const unchanged = localStorage.getItem('access_token') === token
+            if (newToken && unchanged) localStorage.setItem('access_token', newToken)
         }).catch(() => {}).finally(() => {
             isRefreshing = false
         })
     }
+}
+
+/**
+ * Did this error end the current session? If so the user must log in again.
+ *
+ * A 401 only counts if the request carried the token we hold now. A slow
+ * request sent with an older one says nothing about its replacement.
+ */
+export function endsSession(error: AxiosError): boolean {
+    const url = error.config?.url ?? ''
+    if (error.response?.status !== 401) return false
+    if (url.includes('/auth/login') || url.includes('/auth/register')) return false
+
+    const sent = error.config?.headers?.Authorization
+    const stored = localStorage.getItem('access_token')
+    if (sent) return sent === `Bearer ${stored}`
+    return stored !== null
 }
 
 // --- Register interceptors (side effect on import) ---
@@ -68,13 +89,7 @@ if (!(import.meta as any).env?.VITEST) {
         },
         // Error: redirect on 401
         (error) => {
-            const url: string = error.config?.url ?? ''
-            const isAuthEndpoint = url.includes('/auth/login') || url.includes('/auth/register')
-            const hasToken =
-                error.config?.headers?.Authorization ||
-                localStorage.getItem('access_token')
-
-            if (error.response?.status === 401 && !isAuthEndpoint && hasToken) {
+            if (endsSession(error)) {
                 localStorage.removeItem('access_token')
                 localStorage.removeItem('user_email')
                 window.location.href = '/login'
