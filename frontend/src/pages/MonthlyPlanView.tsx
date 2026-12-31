@@ -158,7 +158,11 @@ function MonthlyPlanView() {
         reason: string
     }
     const [reallocations, setReallocations] = useState<Reallocation[]>([])
+    const [reallocationsFailed, setReallocationsFailed] = useState(false)
+    // Always rendered, so a planned figure's "Reallocations" has somewhere to go
     const reallocationsRef = useRef<HTMLDivElement>(null)
+    // Numbers each request, so a late reply for a month the page has left is ignored
+    const reallocationsRequest = useRef(0)
 
     const fetchPlan = async (y: number, m: number, group: string = '') => {
         const token = localStorage.getItem('access_token')
@@ -192,11 +196,17 @@ function MonthlyPlanView() {
     // Fetch reallocation history for the current month
     const fetchReallocations = () => {
         const token = localStorage.getItem('access_token')
+        const request = ++reallocationsRequest.current
         setReallocations([])
+        setReallocationsFailed(false)
         axios.get(`${getApiBaseUrl()}/api/v1/reallocations`, {
             headers: { Authorization: `Bearer ${token}` },
             params: { year, month },
-        }).then(res => setReallocations(res.data)).catch(() => setReallocations([]))
+        }).then(res => {
+            if (request === reallocationsRequest.current) setReallocations(res.data)
+        }).catch(() => {
+            if (request === reallocationsRequest.current) setReallocationsFailed(true)
+        })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
     useEffect(() => { fetchReallocations() }, [year, month])
@@ -752,8 +762,17 @@ function MonthlyPlanView() {
                 )}
 
                 {/* Reallocation history for this month */}
+                <div ref={reallocationsRef}>
+                {reallocationsFailed && (
+                    <p role="alert" className="mt-6 text-sm text-coral-400 no-print">
+                        Could not load this month's reallocations.{' '}
+                        <button type="button" onClick={fetchReallocations} className="text-sky-400 hover:underline cursor-pointer">
+                            Try again
+                        </button>
+                    </p>
+                )}
                 {reallocations.length > 0 && (
-                    <div ref={reallocationsRef} className="mt-6">
+                    <div className="mt-6">
                         <h3 className="text-sm font-semibold text-slate-400 mb-3 uppercase tracking-wider">
                             Reallocations this month
                         </h3>
@@ -782,6 +801,7 @@ function MonthlyPlanView() {
                         })()}
                     </div>
                 )}
+                </div>
             </div>
         </Layout>
     )

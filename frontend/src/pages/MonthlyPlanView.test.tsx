@@ -847,6 +847,37 @@ describe('MonthlyPlanView', () => {
             vi.mocked(axios.get).mockReset()
         })
 
+        it('says so when the reallocations could not be loaded, and can retry', async () => {
+            const scroll = vi.spyOn(Element.prototype, 'scrollIntoView').mockImplementation(() => {})
+            let fail = true
+            vi.mocked(axios.get).mockImplementation((url: string) => {
+                if (url.endsWith('/reallocations')) {
+                    return fail ? Promise.reject(new Error('Network error')) : Promise.resolve({
+                        data: [{ id: 'r1', from_category_id: 'cat-1', to_category_id: 'cat-2', amount: '20.00', reason: 'Trip' }],
+                    })
+                }
+                return Promise.resolve({ data: url.includes('/plan/') ? makePlan([{ planned: '80.00', budgeted: '100.00' }]) : [] })
+            })
+            try {
+                render(<MemoryRouter initialEntries={['/plan?year=2026&month=4']}><MonthlyPlanView /></MemoryRouter>)
+                const alert = await screen.findByRole('alert')
+                expect(alert).toHaveTextContent(/could not load this month's reallocations/i)
+
+                // The breakdown's button still leads somewhere
+                await userEvent.click(screen.getByRole('button', { name: '80.00' }))
+                await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Reallocations' }))
+                expect(scroll.mock.contexts[0]).toContainElement(alert)
+
+                fail = false
+                await userEvent.click(screen.getByRole('button', { name: /try again/i }))
+                expect(await screen.findByText(/reallocations this month/i)).toBeInTheDocument()
+                expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+            } finally {
+                scroll.mockRestore()
+                vi.mocked(axios.get).mockReset()
+            }
+        })
+
         it('a child category gets the breakdown too', async () => {
             vi.mocked(axios.get).mockResolvedValueOnce({ data: makePlan([
                 { planned: '0.00', budgeted: '0.00' },
