@@ -20,7 +20,7 @@ from sqlalchemy.orm import Session
 
 from app.models.account import Account
 from app.models.transaction import Transaction
-from app.services.category_suggestions import SuggestionKey, normalise_payee, suggest_categories
+from app.services.category_suggestions import CategorySource, PaymentToCategorise, suggest_categories
 from app.services.dedup import compute_dedup_hash
 
 
@@ -34,6 +34,8 @@ class ImportRow:
     notes: str | None = None
     external_id: str | None = None
     category_id: uuid.UUID | None = None
+    # Set if category_id is a suggestion the user left as it was
+    category_source: CategorySource | None = None
 
 
 def _transaction_type(amount: Decimal) -> str:
@@ -60,8 +62,9 @@ def import_rows(
 
     Currency is always taken from the account. All rows become status='cleared'.
 
-    suggest_categories_from_history: rows without a category_id get the one the
-    user last gave the same payee (see services/category_suggestions.py). Bank
+    suggest_categories_from_history: rows without a category_id get a guess
+    from the user's schedules and history (see services/category_suggestions.py),
+    stored with its category_source so it stays marked until confirmed. Bank
     sync turns it on; CSV import doesn't, because its review step already
     pre-filled suggestions and a row sent without one is the user's choice.
     Returns {"created", "skipped_duplicates", "skipped_rows"}.
@@ -82,12 +85,19 @@ def import_rows(
         ).all()
     }
 
-    suggestions: dict[SuggestionKey, uuid.UUID] = {}
+    suggestions = [None] * len(rows)
     if suggest_categories_from_history:
-        suggestions = suggest_categories(db, user_id, (
-            (normalise_payee(row.payee), _transaction_type(row.amount))
-            for row in rows if row.category_id is None
-        ))
+        suggestions = suggest_categories(db, user_id, [
+            PaymentToCategorise(
+                payee=row.payee,
+                transaction_type=_transaction_type(row.amount),
+                account_id=account.id,
+                amount=abs(row.amount),
+                currency=account.currency,
+                date=row.date,
+            )
+            for row in rows
+        ])
 
     created = 0
     skipped = 0
@@ -120,12 +130,17 @@ def import_rows(
             skipped_rows.append({"row_index": i, "reason": "Duplicate transaction (hash match)"})
             continue
 
+        category_id, category_source = row.category_id, row.category_source
+        suggestion = suggestions[i]
+        if category_id is None:
+            category_id = suggestion.category_id if suggestion else None
+            category_source = suggestion.source if suggestion else None
+
         new_transactions.append(Transaction(
             user_id=user_id,
             account_id=account.id,
-            category_id=row.category_id or suggestions.get(
-                (normalise_payee(row.payee), _transaction_type(row.amount))
-            ),
+            category_id=category_id,
+            category_source=category_source.value if category_source else None,
             date=row.date,
             amount=amount,
             currency=account.currency,

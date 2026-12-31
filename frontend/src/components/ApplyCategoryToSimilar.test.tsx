@@ -71,6 +71,16 @@ describe('ApplyCategoryToSimilar', () => {
         expect(await screen.findByText(/3 other uncategorised/i)).toBeInTheDocument()
         expect(screen.getByText(/Tesco/)).toBeInTheDocument()
         expect(screen.getByText(/Groceries/)).toBeInTheDocument()
+        expect(screen.queryByText(/same amount/i)).not.toBeInTheDocument()
+    })
+
+    it('says when only payments of the same amount are included', async () => {
+        vi.mocked(axios.get).mockResolvedValueOnce({
+            data: { count: 2, category_name: 'Allowance', same_amount_only: true },
+        })
+        renderPrompt()
+
+        expect(await screen.findByText(/for the same amount/i)).toBeInTheDocument()
     })
 
     it('uses the singular for one transaction', async () => {

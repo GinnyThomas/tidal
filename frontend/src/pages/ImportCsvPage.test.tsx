@@ -852,21 +852,24 @@ describe('ImportCsvPage', () => {
 
   // ── Categories suggested from the user's history ────────────────────────────
 
-  function mockPostWithSuggestions(suggestions: (string | null)[]) {
+  function mockPostWithSuggestions(suggestions: (string | null)[], sources?: (string | null)[]) {
     mockedAxios.post = vi.fn().mockImplementation((url: string) => {
-      if (url.includes('/category-suggestions')) return Promise.resolve({ data: { suggestions } })
+      if (url.includes('/category-suggestions')) return Promise.resolve({ data: { suggestions, sources } })
       return Promise.resolve({ data: { created: 1, skipped_duplicates: 0, skipped_rows: [] } })
     })
   }
 
-  it('asks for suggestions with each row\'s payee and direction', async () => {
+  it('asks for suggestions with the account and each row\'s payee, direction, amount and date', async () => {
     mockPostWithSuggestions([null])
     await uploadMonzoFileAndReachReview()
 
     await waitFor(() => {
       expect(mockedAxios.post).toHaveBeenCalledWith(
         expect.stringContaining('/transactions/category-suggestions'),
-        { items: [{ payee: 'Tesco', transaction_type: 'expense' }] },
+        {
+          account_id: 'acc-123',
+          items: [{ payee: 'Tesco', transaction_type: 'expense', amount: '-42.50', date: '2026-04-01' }],
+        },
         expect.objectContaining({ headers: { Authorization: 'Bearer fake-token' } }),
       )
     })
@@ -884,6 +887,43 @@ describe('ImportCsvPage', () => {
     // Changing it drops the "suggested" marker — it's now the user's pick.
     fireEvent.change(screen.getByLabelText(/Category for row 1/i), { target: { value: 'cat-transport' } })
     expect(screen.queryByText(/suggested/i)).not.toBeInTheDocument()
+  })
+
+  it('sends where an untouched suggestion came from', async () => {
+    mockPostWithSuggestions(['cat-groceries'], ['schedule'])
+    await uploadMonzoFileAndReachReview()
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Category for row 1/i)).toHaveValue('cat-groceries')
+    })
+    expect(screen.getByText('suggested')).toHaveAttribute('title', 'Matches one of your schedules')
+
+    const importButton = () => screen.getByRole('button', { name: /Import \d+ transaction/i })
+    const sentRows = () => vi.mocked(mockedAxios.post).mock.calls
+      .filter(([url]) => String(url).endsWith('/transactions/import'))
+      .map(([, body]) => (body as { transactions: unknown[] }).transactions[0])
+
+    fireEvent.click(importButton())
+    await waitFor(() => expect(sentRows()).toHaveLength(1))
+    expect(sentRows()[0]).toMatchObject({ category_id: 'cat-groceries', category_source: 'schedule' })
+  })
+
+  it('sends no source for a category the user picked', async () => {
+    mockPostWithSuggestions(['cat-groceries'], ['history'])
+    await uploadMonzoFileAndReachReview()
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Category for row 1/i)).toHaveValue('cat-groceries')
+    })
+    fireEvent.change(screen.getByLabelText(/Category for row 1/i), { target: { value: 'cat-transport' } })
+    fireEvent.click(screen.getByRole('button', { name: /Import \d+ transaction/i }))
+    await waitFor(() => {
+      expect(mockedAxios.post).toHaveBeenCalledWith(
+        expect.stringContaining('/transactions/import'),
+        expect.objectContaining({
+          transactions: [expect.objectContaining({ category_id: 'cat-transport', category_source: null })],
+        }),
+        expect.any(Object),
+      )
+    })
   })
 
   it('imports the suggested category unless the user clears it', async () => {

@@ -5,7 +5,7 @@
 // to tidy up a batch of imports.
 //
 // Matching (same normalised payee, same expense/income type, uncategorised,
-// not split) lives in the backend: services/category_suggestions.py. Asks for
+// not split; same amount too when the payee has several categories) lives in the backend: services/category_suggestions.py. Asks for
 // the count on mount and renders nothing when there is nothing to offer, or
 // when the count can't be fetched (it's a convenience, not an error).
 //
@@ -26,7 +26,7 @@ type Props = {
     onDismiss: () => void
 }
 
-type Similar = { count: number; category_name: string | null }
+type Similar = { count: number; category_name: string | null; same_amount_only?: boolean }
 
 function authHeaders() {
     return { Authorization: `Bearer ${localStorage.getItem('access_token')}` }
@@ -89,7 +89,8 @@ function ApplyCategoryToSimilar({ transactionId, payee, onApplied, onDismiss }: 
             <p className="text-slate-300">
                 Also give <span className="font-medium text-sky-400">{similar.category_name ?? 'this category'}</span> to
                 the {plural(similar.count, 'other uncategorised transaction')} from{' '}
-                <span className="font-medium text-slate-100">{payee ?? 'this payee'}</span>?
+                <span className="font-medium text-slate-100">{payee ?? 'this payee'}</span>
+                {similar.same_amount_only && ' for the same amount'}?
             </p>
             {error && <p className="text-coral-400 mt-2">{error}</p>}
             <div className="flex gap-3 mt-3">

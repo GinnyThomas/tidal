@@ -41,6 +41,8 @@ import AddTransferForm from '../components/AddTransferForm'
 import TransactionTotals from '../components/TransactionTotals'
 import type { Totals } from '../components/TransactionTotals'
 import { annualPlanCache } from '../lib/annualPlanCache'
+import { describeCategorySource } from '../lib/categorySource'
+import type { CategorySource } from '../lib/categorySource'
 import { getApiBaseUrl } from '../lib/api'
 
 // --- TypeScript types ---
@@ -61,6 +63,8 @@ type Transaction = {
     category_id: string | null
     category_name: string | null
     category_icon: string | null
+    // Set while the category is a guess the user hasn't confirmed
+    category_source?: CategorySource | null
     date: string
     payee: string | null
     amount: string
@@ -408,6 +412,24 @@ function TransactionsPage() {
             annualPlanCache.clear()
         } catch {
             // Silent failure — a future improvement could show a toast here
+        }
+    }
+
+    // Saving the category as it is makes the guess the user's own choice, so
+    // later suggestions may learn from it.
+    const handleConfirmCategory = async (tx: Transaction) => {
+        const token = localStorage.getItem('access_token')
+        try {
+            await axios.put(
+                `${getApiBaseUrl()}/api/v1/transactions/${tx.id}`,
+                { category_id: tx.category_id },
+                { headers: { Authorization: `Bearer ${token}` } }
+            )
+            setTransactions(prev =>
+                prev.map(t => t.id === tx.id ? { ...t, category_source: null } : t)
+            )
+        } catch {
+            // The marker stays, so the user can see it wasn't confirmed
         }
     }
 
@@ -773,6 +795,17 @@ function TransactionsPage() {
                                                     {tx.is_split ? (
                                                         <span className="badge bg-sky-500/20 text-sky-400 border border-sky-500/30">split</span>
                                                     ) : (tx.category_name || '—')}
+                                                    {tx.category_source && (
+                                                        <button
+                                                            onClick={(e) => { e.stopPropagation(); handleConfirmCategory(tx) }}
+                                                            onKeyDown={(e) => e.stopPropagation()}
+                                                            aria-label={`Confirm suggested category ${tx.category_name ?? ''} for ${tx.payee ?? tx.id}`}
+                                                            title={`${describeCategorySource(tx.category_source)}. Click to confirm, or edit to change it.`}
+                                                            className="badge ml-2 cursor-pointer hover:opacity-80 transition-opacity bg-amber-500/20 text-amber-400 border border-amber-500/30"
+                                                        >
+                                                            suggested ✓
+                                                        </button>
+                                                    )}
                                                 </td>
                                                 <td className="px-4 py-3 text-slate-300">
                                                     {accountById.get(tx.account_id) ?? '—'}

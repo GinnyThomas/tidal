@@ -1058,4 +1058,44 @@ describe('TransactionsPage', () => {
         expect(netCard.textContent).toContain('0.00')
         expect(netCard.textContent).not.toContain('—')
     })
+
+    // =========================================================================
+    // Suggested (guessed) categories
+    // =========================================================================
+
+    it('marks a guessed category, and clicking the marker confirms it', async () => {
+        mockFetch([makeAccount()], [
+            makeTransaction({ category_source: 'history' }),
+            makeTransaction({ id: 'tx-002', payee: 'Aldi', category_source: null }),
+        ])
+        vi.mocked(axios.put).mockResolvedValueOnce({ data: {} })
+        render(<MemoryRouter><TransactionsPage /></MemoryRouter>)
+
+        // Only the guess is marked
+        const marker = await screen.findByRole('button', { name: /confirm suggested category/i })
+        expect(marker).toHaveAccessibleName('Confirm suggested category Groceries for Tesco')
+
+        await userEvent.click(marker)
+
+        expect(axios.put).toHaveBeenCalledWith(
+            `${getApiBaseUrl()}/api/v1/transactions/tx-001`,
+            { category_id: 'cat-001' },
+            { headers: { Authorization: 'Bearer fake-token' } },
+        )
+        await waitFor(() => expect(marker).not.toBeInTheDocument())
+        // The row's own click handler (open the edit form) must not fire
+        expect(screen.queryByText('Edit Transaction')).not.toBeInTheDocument()
+    })
+
+    it('keeps the marker when confirming fails', async () => {
+        mockFetch([makeAccount()], [makeTransaction({ category_source: 'schedule' })])
+        vi.mocked(axios.put).mockRejectedValueOnce(new Error('down'))
+        render(<MemoryRouter><TransactionsPage /></MemoryRouter>)
+
+        const marker = await screen.findByRole('button', { name: /confirm suggested category/i })
+        expect(marker).toHaveAttribute('title', expect.stringContaining('schedule'))
+        await userEvent.click(marker)
+        await waitFor(() => expect(axios.put).toHaveBeenCalled())
+        expect(marker).toBeInTheDocument()
+    })
 })

@@ -31,6 +31,8 @@ from typing import Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
+from app.services.category_suggestions import CategorySource
+
 
 class TransactionType(str, Enum):
     """
@@ -152,6 +154,8 @@ class TransactionResponse(BaseModel):
     # Nullable for transfers which don't require a category
     category_name: Optional[str]
     category_icon: Optional[str]
+    # Set while the category is an unconfirmed guess
+    category_source: Optional[CategorySource] = None
     is_split: bool = False
     splits: list[TransactionSplitResponse] = Field(default_factory=list)
     dedup_hash: Optional[str] = None
@@ -278,25 +282,37 @@ class CategorySuggestionItem(BaseModel):
 
     payee: Optional[str] = Field(default=None, max_length=500)
     transaction_type: TransactionType
+    # Needed to match schedules and same-amount payments. The sign is ignored
+    # (CSV rows are bank-signed): direction comes from transaction_type.
+    amount: Optional[Decimal] = None
+    date: Optional[date_] = None
 
 
 class CategorySuggestionsRequest(BaseModel):
     """Body for POST /api/v1/transactions/category-suggestions."""
 
+    # The account being imported into: which schedules apply, and the currency.
+    # Optional, like amount and date above, so a frontend deployed before this
+    # field existed still gets payee-only suggestions.
+    account_id: Optional[uuid.UUID] = None
     # Same ceiling as an import batch (_MAX_IMPORT_ROWS in the router).
     items: list[CategorySuggestionItem] = Field(max_length=5000)
 
 
 class CategorySuggestionsResponse(BaseModel):
-    """One suggestion per request item, same order; null = no history for that payee."""
+    """One suggestion per request item, same order; null = no good guess."""
 
     suggestions: list[Optional[uuid.UUID]]
+    # Where each suggestion came from, same order
+    sources: list[Optional[CategorySource]]
 
 
 class SimilarUncategorisedResponse(BaseModel):
     count: int
     # The category "Apply to similar" would give them (the source's), for the prompt.
     category_name: Optional[str] = None
+    # True when the payee has several categories, so only the same amount counts.
+    same_amount_only: bool = False
 
 
 class ApplyCategoryToSimilarResponse(BaseModel):

@@ -47,7 +47,7 @@ from app.services.dedup import compute_dedup_hash
 from app.services.importer import ImportRow, import_rows
 from app.services.category_suggestions import (
     find_similar_uncategorised,
-    normalise_payee,
+    PaymentToCategorise,
     suggest_categories,
 )
 
@@ -231,6 +231,7 @@ def _build_tx_response(tx: Transaction, category: Category | None) -> dict:
         "created_at": tx.created_at,
         "category_name": category.name if category else None,
         "category_icon": category.icon if category else None,
+        "category_source": tx.category_source,
         "is_split": tx.is_split,
         "splits": _build_splits_response(tx) if tx.is_split else [],
         "dedup_hash": tx.dedup_hash,
@@ -456,6 +457,7 @@ def _make_transfer_leg(tx: Transaction) -> None:
     """Relabel a row as a transfer leg. Its account, amount and date stay."""
     tx.transaction_type = "transfer"
     tx.category_id = None
+    tx.category_source = None
     # A transfer between the user's own accounts isn't a promotion payment —
     # create_transfer() never sets promotion_id on either leg, so a converted
     # row must match. Otherwise _compute_fields() in promotions.py (which
@@ -686,6 +688,7 @@ def import_transactions(
             notes=row.notes,
             external_id=row.external_id,
             category_id=row.category_id,
+            category_source=row.category_source,
         )
         for row in import_in.transactions
     ]
@@ -702,13 +705,29 @@ def category_suggestions(
     current_user: User = Depends(get_current_user),
 ) -> dict:
     """
-    Suggests a category per item from the user's own history: the category
-    they last gave the same payee (normalised) and type. Used to pre-fill the
-    CSV import review step, where each suggestion can still be changed.
+    Suggests a category per item from the user's schedules and own history
+    (rules in services/category_suggestions.py). Used to pre-fill the CSV
+    import review step, where each suggestion can still be changed.
     """
-    keys = [(normalise_payee(item.payee), item.transaction_type.value) for item in request.items]
-    found = suggest_categories(db, current_user.id, keys)
-    return {"suggestions": [found.get(key) for key in keys]}
+    account = (
+        _get_account_or_404(request.account_id, current_user.id, db)
+        if request.account_id is not None else None
+    )
+    found = suggest_categories(db, current_user.id, [
+        PaymentToCategorise(
+            payee=item.payee,
+            transaction_type=item.transaction_type.value,
+            account_id=account.id if account else None,
+            amount=abs(item.amount) if item.amount is not None else None,
+            currency=account.currency if account else None,
+            date=item.date,
+        )
+        for item in request.items
+    ])
+    return {
+        "suggestions": [s.category_id if s else None for s in found],
+        "sources": [s.source if s else None for s in found],
+    }
 
 
 @router.get(
@@ -722,15 +741,19 @@ def similar_uncategorised(
 ) -> dict:
     """
     How many other uncategorised transactions share this one's payee and type
-    — what "Apply to similar" would change. 0 if this one has no category.
+    (and amount, if the user files this payee under several categories) — what "Apply to similar" would change. 0 if this one has no category.
     """
     source = _get_transaction_or_404(transaction_id, current_user.id, db)
     similar = find_similar_uncategorised(db, source)
     category_name = None
-    if similar:
+    if similar.transactions:
         category = db.get(Category, source.category_id)
         category_name = category.name if category else None
-    return {"count": len(similar), "category_name": category_name}
+    return {
+        "count": len(similar.transactions),
+        "category_name": category_name,
+        "same_amount_only": similar.same_amount_only,
+    }
 
 
 @router.post(
@@ -744,11 +767,11 @@ def apply_category_to_similar(
 ) -> dict:
     """
     Gives this transaction's category to every other uncategorised transaction
-    with the same payee and type. Never touches one that already has a
+    find_similar_uncategorised() matches to it. Never touches one that already has a
     category, so it can't undo a choice the user made.
     """
     source = _get_transaction_or_404(transaction_id, current_user.id, db)
-    similar = find_similar_uncategorised(db, source)
+    similar = find_similar_uncategorised(db, source).transactions
     for tx in similar:
         tx.category_id = source.category_id
     if similar:
@@ -1192,6 +1215,11 @@ def update_transaction(
         if field in ("transaction_type", "status") and value is not None:
             value = value.value
         setattr(transaction, field, value)
+
+    # Saving a category, even the guessed one unchanged, makes it the user's
+    # choice. A change to anything else (e.g. the status toggle) doesn't.
+    if "category_id" in update_data or transaction.category_id is None:
+        transaction.category_source = None
 
     db.commit()
     db.refresh(transaction)

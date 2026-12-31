@@ -113,6 +113,12 @@ class Transaction(Base):
         nullable=True,
     )
 
+    # Set while the category is an unconfirmed guess: "schedule" or "history"
+    # (CategorySource in services/category_suggestions.py). NULL = the user
+    # chose or confirmed it, there is no category, or the row predates this
+    # column. Guesses are never used as history for later suggestions.
+    category_source: Mapped[str | None] = mapped_column(String(20), nullable=True)
+
     # --- Core fields ---
     # date is the transaction date (what the user sees), not created_at (when
     # the row was created). A user might enter a past transaction today.

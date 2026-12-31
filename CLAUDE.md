@@ -42,9 +42,9 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 
 ---
 
-## All Phases Complete — 1115 Tests
+## All Phases Complete — 1149 Tests
 
-**455 backend (+13 skipped locally, mostly Postgres-only) · 660 frontend · 1115 total**
+**482 backend (+13 skipped locally, mostly Postgres-only) · 667 frontend · 1149 total**
 
 - ✅ Phase 0-7: Walking skeleton through Reallocation
 - ✅ Phase 8: Styling, mobile, demo account, annual view, drill-downs
@@ -56,7 +56,7 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 - ✅ CSV import (bank templates, dedup, category assignment, convert to transfer)
 - ✅ Year-end rollover (copy budgets to next year, carry closing → opening balance)
 - ✅ Password reset (forgot-password email via Resend, single-use hashed tokens)
-- ✅ Categories from payee history (bank sync auto-fills, CSV review pre-fills, apply to similar)
+- ✅ Suggested categories from schedules + payee history (bank sync auto-fills, CSV review pre-fills, apply to similar)
 - ✅ Debt view (credit cards + loans, APR, linked promotions, inline notes)
 - 🚧 Bank feeds, step 1 of 3 (Open Banking: connect, link, manual + daily sync) — Enable
                Banking (EEA) and BankSync (UK, via Salt Edge)
@@ -69,6 +69,7 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 - `accounts` — type · currency · opening_balance · calculated dynamically · interest_rate (APR %, nullable)
 - `categories` — hierarchy · is_system · is_hidden · is_income · **group**
 - `transactions` — 4 types · nullable category · promotion_id · is_split · dedup_hash · external_id
+  · category_source (NULL = the user's own choice; "schedule"/"history" = unconfirmed guess)
 - `transaction_splits` — category · promotion · amount · note (sum must equal parent, enforced in router)
 - `schedules` — recurrence · group · next_occurrence · active · deactivated_on · **schedule_type** · from/to accounts
 - `reallocations` — immutable · reason required
@@ -194,7 +195,7 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 - Sync goes through `services/importer.py` — the SAME code path as CSV import, so
   `external_id` (bank `entry_reference`) + `dedup_hash` stop double imports
 - Sync window: first 90 days; then from last sync minus 7 days (late bookings)
-- Booked transactions only, imported as `cleared`; category from payee history, else uncategorised
+- Booked transactions only, imported as `cleared`; category suggested from schedules/history, else uncategorised
 - **Daily sync job** `app/jobs/sync_bank_feeds.py` (`python -m app.jobs.sync_bank_feeds`), run
   by a separate Railway cron service (same repo, root `backend`, schedule `0 17 * * *` UTC: 5pm GMT / 6pm BST, so the day's transactions have landed).
   No HTTP endpoint. Syncs every linked account on an active connection of every non-deleted
@@ -259,11 +260,22 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
   (España → EUR, else GBP). Never adds £ to €, or income to expenses. Same rows end the CSV
 - Default: cash flow ON
 
-**Categories from Payee History (`services/category_suggestions.py`):**
-- Suggestion = the category most recently given to the same payee AND type (expense/income
-  kept apart: an imported refund is "income" and must not get the expense category).
-  Ignores split transactions, transfers, and soft-deleted or hidden categories (hidden ones aren't in
-  the CSV review dropdown). "Apply to similar" never spreads a soft-deleted category
+**Suggested Categories (`services/category_suggestions.py`):**
+- First check with an answer wins: (1) schedule: same account, amount, currency and type, due
+  within `SCHEDULE_WINDOW_DAYS` (5), its payee (or name, if payee is empty) appearing as whole
+  words in the bank's payee; schedules that disagree → no match. (2) the category last given to
+  this payee for exactly this amount + currency. (3) payee alone, only if the last
+  `CONSISTENT_CHOICES` (5) choices all agree. (4) nothing: a blank shows in the Uncategorised
+  filter, a wrong guess quietly skews the budget
+- Budgets aren't used: they have no payee, and amount alone is too weak
+- Guesses are stored with `transactions.category_source` and never count as history, so a wrong
+  one can't teach the next. Saving a category (edit form, or the "suggested ✓" marker on the
+  Transactions page) sets it to NULL; the status toggle doesn't. CSV rows whose suggestion was left untouched
+  import as guesses too. Rows from before the column are NULL, so they count as the user's choice
+- Expense/income kept apart: an imported refund is "income" and must not get the expense category.
+  Schedule type = category's or its parent's `is_income`. Ignores split transactions, transfers, and
+  soft-deleted or hidden categories (hidden ones aren't in the CSV review dropdown).
+  "Apply to similar" never spreads a soft-deleted category
 - `normalise_payee()`: lowercase, letters only (digits/punctuation → space), single-spaced,
   so "TESCO STORES 1234" = "Tesco Stores 5678". Matching runs in Python over the user's
   categorised history (can't normalise portably in SQL); fine for one person's data
@@ -271,11 +283,12 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
   CSV import leaves it off: the review step pre-fills via `POST /transactions/category-suggestions`
   (marked "suggested" in the row), so a row sent without a category is the user's choice
 - Transactions page: after an edit, `ApplyCategoryToSimilar` offers the category to the other
-  uncategorised same-payee, same-type transactions (never overwrites a category).
+  uncategorised same-payee, same-type transactions (never overwrites a category), limited to the
+  same amount when the payee has several categories.
   "Uncategorised" option in the category filter → `?uncategorised=true` (no category, not split,
   not a transfer); also readable from the URL
-- Not yet: explicit payee rules (for payees history gets wrong, e.g. Amazon); flagging
-  bank-synced guesses for review (ties into bank feeds step 2)
+- Not yet: explicit payee rules (Amazon's random order codes, "AMAZON* QK5GZ7VH5", leave different
+  letters each time, so its payments never match each other); a filter for unconfirmed guesses
 
 **CSV Import (`ImportCsvPage.tsx`):**
 - Bank templates in `lib/csvTemplates/` — Monzo, Virgin Money, Santander España
@@ -285,7 +298,7 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 - Client-side dedup (definite / possible duplicates) in review step; server-side
   dedup via `dedup_hash` + `external_id` as final safety net
 - Category assignment during review (per row or bulk-apply to selected rows), pre-filled
-  from payee history;
+  with suggested categories;
   unknown/unowned category_ids → 404 listing all bad ids
 - "Convert to Transfer" turns a mis-classified imported row into a transfer leg,
   keeping its dedup history. If the other side was imported too, it pairs the two rows
@@ -393,6 +406,7 @@ planned = schedule amounts + budget amounts per category per month:
 - `lib/currencies.ts` — `CURRENCIES` dropdown list
 - `lib/cashFlow.ts` — `aggregateByCategory()`, `computeClosingBalances()` (Annual view cash flow)
 - `lib/planTypes.ts` — `AnnualPlan` / `MonthlyPlan` / `PlanRow` response types
+- `lib/categorySource.ts` — `CategorySource`, `describeCategorySource()` (suggested marker tooltip)
 - `lib/csvExport.ts` — `escapeCsvCell()`, `buildCsvContent()`, `downloadCsv()`
 - `lib/annualPlanCache.ts` — session cache, invalidated on mutations/logout
 - `lib/axiosConfig.ts` — 401 handler + JWT auto-refresh (< 15 min expiry)
@@ -482,4 +496,4 @@ cd backend && ./scripts/refresh_demo.sh
 
 ---
 
-*Last updated: December 2026 — 1036 tests · Live at tidal-vert.vercel.app*
+*Last updated: December 2026 — 1149 tests · Live at tidal-vert.vercel.app*
