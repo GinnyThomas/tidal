@@ -559,9 +559,15 @@ export default function ImportCsvPage() {
     }
   }
 
+  // A category the user chose, even the suggested one, is no longer a guess:
+  // forgetting the suggestion removes the marker and imports it as their choice.
+  function withChosenCategory(row: ClassifiedRow, categoryId: string): ClassifiedRow {
+    return { ...row, categoryId, suggestedCategoryId: '', suggestedSource: null }
+  }
+
   function setRowCategory(index: number, categoryId: string) {
     setClassifiedRows(prev =>
-      prev.map((r, i) => i === index ? { ...r, categoryId } : r),
+      prev.map((r, i) => i === index ? withChosenCategory(r, categoryId) : r),
     )
   }
 
@@ -571,7 +577,7 @@ export default function ImportCsvPage() {
   function applyBulkCategory() {
     if (!bulkCategoryId) return
     setClassifiedRows(prev =>
-      prev.map(r => r.included ? { ...r, categoryId: bulkCategoryId } : r),
+      prev.map(r => r.included ? withChosenCategory(r, bulkCategoryId) : r),
     )
   }
 

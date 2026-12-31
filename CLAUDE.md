@@ -42,9 +42,9 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 
 ---
 
-## All Phases Complete — 1177 Tests
+## All Phases Complete — 1179 Tests
 
-**487 backend (+13 skipped locally, mostly Postgres-only) · 690 frontend · 1177 total**
+**487 backend (+13 skipped locally, mostly Postgres-only) · 692 frontend · 1179 total**
 
 - ✅ Phase 0-7: Walking skeleton through Reallocation
 - ✅ Phase 8: Styling, mobile, demo account, annual view, drill-downs
@@ -514,4 +514,4 @@ cd backend && ./scripts/refresh_demo.sh
 
 ---
 
-*Last updated: December 2026 — 1177 tests · Live at tidal-vert.vercel.app*
+*Last updated: December 2026 — 1179 tests · Live at tidal-vert.vercel.app*

@@ -926,6 +926,38 @@ describe('ImportCsvPage', () => {
     })
   })
 
+  it.each([
+    ['applied in bulk', () => {
+      const applyButton = screen.getByRole('button', { name: /Apply to \d+ selected/i })
+      fireEvent.change(applyButton.parentElement!.querySelector('select')!, { target: { value: 'cat-groceries' } })
+      fireEvent.click(applyButton)
+    }],
+    ['picked again after another one', () => {
+      const select = screen.getByLabelText(/Category for row 1/i)
+      fireEvent.change(select, { target: { value: 'cat-transport' } })
+      fireEvent.change(select, { target: { value: 'cat-groceries' } })
+    }],
+  ])('counts the suggested category as the user\'s choice when %s', async (_how, choose) => {
+    mockPostWithSuggestions(['cat-groceries'], ['history'])
+    await uploadMonzoFileAndReachReview()
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Category for row 1/i)).toHaveValue('cat-groceries')
+    })
+    choose()
+    expect(screen.queryByText('suggested')).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /Import \d+ transaction/i }))
+    await waitFor(() => {
+      expect(mockedAxios.post).toHaveBeenCalledWith(
+        expect.stringContaining('/transactions/import'),
+        expect.objectContaining({
+          transactions: [expect.objectContaining({ category_id: 'cat-groceries', category_source: null })],
+        }),
+        expect.any(Object),
+      )
+    })
+  })
+
   it('imports the suggested category unless the user clears it', async () => {
     mockPostWithSuggestions(['cat-groceries'])
     await uploadMonzoFileAndReachReview()
