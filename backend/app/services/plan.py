@@ -52,6 +52,7 @@ from app.models.reallocation import Reallocation
 from app.models.schedule import Schedule
 from app.models.transaction import Transaction
 from app.schemas.plan import MonthlyPlan, PlanRow, ScheduleRow
+from app.services.categories import income_category_ids
 
 
 # =============================================================================
@@ -282,6 +283,30 @@ def get_next_occurrence(schedule: Schedule, reference_date: date | None = None) 
 
 
 # =============================================================================
+# Transaction direction
+# =============================================================================
+
+
+def _signed_amount(
+    amount: Decimal, transaction_type: str, is_income_category: bool
+) -> Decimal:
+    """
+    An amount as its category counts it.
+
+    Transaction amounts are stored unsigned; the type gives the direction.
+    An expense category counts money out, so income or a refund there (a
+    friend paying their share, a returned purchase) lowers what was spent.
+    An income category counts money in, so an expense there lowers it.
+    Results can go negative: more came back than was spent.
+    """
+    if transaction_type in ("income", "refund"):
+        return amount if is_income_category else -amount
+    if transaction_type == "expense" and is_income_category:
+        return -amount
+    return amount
+
+
+# =============================================================================
 # Main plan assembly function
 # =============================================================================
 
@@ -307,7 +332,7 @@ def get_monthly_plan(
          Planned can go negative if the user reallocated more than scheduled.
       4. Load all non-deleted transactions for the user in the target month.
       5. Separate into actual (cleared/reconciled) and pending buckets,
-         accumulating by category.
+         accumulating by category, net of direction (see _signed_amount).
       6. Collect all category IDs that have any non-zero amount.
       7. Load category metadata (name, parent) for those IDs.
       8. Build PlanRow objects sorted by category name.
@@ -484,18 +509,27 @@ def get_monthly_plan(
             return
         bucket[cat_id] = bucket.get(cat_id, Decimal("0")) + amount
 
+    income_ids = income_category_ids(user_id, db)
+
     for txn in transactions:
-        if txn.is_split:
-            for split in txn.splits:
-                if txn.status in ("cleared", "reconciled"):
-                    _add_to_bucket(actual_by_category, split.category_id, Decimal(str(split.amount)))
-                elif txn.status == "pending":
-                    _add_to_bucket(pending_by_category, split.category_id, Decimal(str(split.amount)))
+        if txn.status in ("cleared", "reconciled"):
+            bucket = actual_by_category
+        elif txn.status == "pending":
+            bucket = pending_by_category
         else:
-            if txn.status in ("cleared", "reconciled"):
-                _add_to_bucket(actual_by_category, txn.category_id, txn.amount)
-            elif txn.status == "pending":
-                _add_to_bucket(pending_by_category, txn.category_id, txn.amount)
+            continue
+
+        allocations = (
+            [(split.category_id, Decimal(str(split.amount))) for split in txn.splits]
+            if txn.is_split
+            else [(txn.category_id, txn.amount)]
+        )
+        for cat_id, amount in allocations:
+            _add_to_bucket(
+                bucket,
+                cat_id,
+                _signed_amount(amount, txn.transaction_type, cat_id in income_ids),
+            )
 
     # --- Step 6: Union of all category IDs with any activity ---
     all_category_ids = (

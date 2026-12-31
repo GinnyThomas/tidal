@@ -1,7 +1,8 @@
 # app/services/categories.py
 #
-# Purpose: Business logic for categories — specifically seeding the default
-#          system categories that every new user gets on registration.
+# Purpose: Business logic for categories: which ones count as income, and
+#          seeding the default system categories that every new user gets on
+#          registration.
 #
 # Why seed categories at registration?
 #   Starting with zero categories is a bad user experience. New users would
@@ -28,6 +29,30 @@ import uuid
 from sqlalchemy.orm import Session
 
 from app.models.category import Category
+
+
+def income_category_ids(user_id: uuid.UUID, db: Session) -> set[uuid.UUID]:
+    """
+    Ids of the user's income categories: is_income itself, or its parent is.
+
+    The one backend rule for the plan, schedule catch-up and "Add now". It
+    mirrors incomeCategoryIds() in the frontend's lib/cashFlow.ts, which
+    decides whether a row's actual is added to or subtracted from the balance.
+    They must agree, or an amount would count in the wrong direction.
+
+    A soft-deleted category keeps its own flag, as schedules can still point
+    at it, but passes nothing on: its children are top-level rows by then.
+    """
+    categories = (
+        db.query(
+            Category.id, Category.parent_category_id, Category.is_income, Category.deleted_at
+        )
+        .filter(Category.user_id == user_id)
+        .all()
+    )
+    own = {c.id for c in categories if c.is_income}
+    parents = {c.id for c in categories if c.is_income and c.deleted_at is None}
+    return own | {c.id for c in categories if c.parent_category_id in parents}
 
 
 def seed_default_categories(user_id: uuid.UUID, db: Session) -> None:

@@ -12,9 +12,9 @@ from datetime import date, timedelta
 
 from sqlalchemy.orm import Session
 
-from app.models.category import Category
 from app.models.schedule import Schedule
 from app.models.transaction import Transaction
+from app.services.categories import income_category_ids
 from app.services.plan import get_next_occurrence
 
 
@@ -41,16 +41,8 @@ def catch_up_schedules(
         .all()
     )
 
-    # Load income categories for tx_type determination
-    income_cat_ids: set[uuid.UUID] = set()
-    cat_ids = {s.category_id for s in schedules if s.category_id is not None}
-    if cat_ids:
-        income_cats = (
-            db.query(Category.id)
-            .filter(Category.id.in_(cat_ids), Category.is_income.is_(True))
-            .all()
-        )
-        income_cat_ids = {row[0] for row in income_cats}
+    # Income categories (own flag or the parent's), for tx_type below
+    income_cat_ids = income_category_ids(user_id, db)
 
     # Find the latest existing transaction date per schedule to avoid duplicates
     from sqlalchemy import func as sa_func

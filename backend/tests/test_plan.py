@@ -586,3 +586,132 @@ def test_inactive_schedule_still_contributes_to_plan_within_date_range(test_clie
         None,
     )
     assert june_row is None
+
+
+# =============================================================================
+# Direction: money in vs money out within a category
+# =============================================================================
+
+
+def _create_category(test_client, token: str, name: str, **kwargs) -> str:
+    """Create a category and return its id."""
+    response = test_client.post(
+        "/api/v1/categories",
+        json={"name": name, **kwargs},
+        headers=_auth_headers(token),
+    )
+    assert response.status_code == 201, response.json()
+    return response.json()["id"]
+
+
+def _january_row(test_client, token: str, category_id: str) -> dict:
+    """The category's row in the January 2026 plan."""
+    body = test_client.get("/api/v1/plan/2026/1", headers=_auth_headers(token)).json()
+    return next(r for r in body["rows"] if r["category_id"] == category_id)
+
+
+def test_plan_income_reduces_actual_in_expense_category(test_client) -> None:
+    """
+    Money back in an expense category (e.g. a friend paying their share of
+    tickets, or a refund the bank sends as income) lowers what was spent.
+    """
+    token, account_id, _ = _setup(test_client)
+    category_id = _create_category(test_client, token, "Shows")
+    _create_schedule(test_client, token, account_id, category_id, amount="280.00")
+    _create_transaction(test_client, token, account_id, category_id, amount="1395.01")
+    _create_transaction(
+        test_client, token, account_id, category_id,
+        amount="385.00", transaction_type="income",
+    )
+
+    row = _january_row(test_client, token, category_id)
+
+    assert row["actual"] == "1010.01"
+    assert row["remaining"] == "-730.01"
+
+
+def test_plan_refund_reduces_actual_in_expense_category(test_client) -> None:
+    """A refund (linked to its purchase) lowers what was spent."""
+    token, account_id, _ = _setup(test_client)
+    category_id = _create_category(test_client, token, "Clothes")
+    purchase = _create_transaction(test_client, token, account_id, category_id, amount="80.00")
+    _create_transaction(
+        test_client, token, account_id, category_id,
+        amount="30.00", transaction_type="refund", parent_transaction_id=purchase["id"],
+    )
+
+    assert _january_row(test_client, token, category_id)["actual"] == "50.00"
+
+
+def test_plan_income_reduces_pending_in_expense_category(test_client) -> None:
+    """Pending follows the same rule, so a row doesn't jump when it clears."""
+    token, account_id, _ = _setup(test_client)
+    category_id = _create_category(test_client, token, "Shows")
+    _create_transaction(test_client, token, account_id, category_id, amount="100.00", status="pending")
+    _create_transaction(
+        test_client, token, account_id, category_id,
+        amount="40.00", transaction_type="income", status="pending",
+    )
+
+    assert _january_row(test_client, token, category_id)["pending"] == "60.00"
+
+
+def test_plan_split_income_reduces_actual_in_expense_category(test_client) -> None:
+    """Each split follows its parent transaction's direction."""
+    token, account_id, _ = _setup(test_client)
+    shows = _create_category(test_client, token, "Shows")
+    meals = _create_category(test_client, token, "Meals")
+    _create_transaction(test_client, token, account_id, shows, amount="100.00")
+    _create_transaction(test_client, token, account_id, meals, amount="50.00")
+    response = test_client.post(
+        "/api/v1/transactions",
+        json={
+            "date": "2026-01-20",
+            "amount": "35.00",
+            "transaction_type": "income",
+            "status": "cleared",
+            "account_id": account_id,
+            "is_split": True,
+            "splits": [
+                {"category_id": shows, "amount": "25.00"},
+                {"category_id": meals, "amount": "10.00"},
+            ],
+        },
+        headers=_auth_headers(token),
+    )
+    assert response.status_code == 201, response.json()
+
+    assert _january_row(test_client, token, shows)["actual"] == "75.00"
+    assert _january_row(test_client, token, meals)["actual"] == "40.00"
+
+
+def test_plan_income_category_actual_is_money_in_less_money_out(test_client) -> None:
+    """
+    Income categories count the other way: money in is positive, and money
+    out (e.g. a salary overpayment paid back) lowers it.
+    """
+    token, account_id, _ = _setup(test_client)
+    category_id = _create_category(test_client, token, "Wages", is_income=True)
+    _create_transaction(
+        test_client, token, account_id, category_id,
+        amount="2000.00", transaction_type="income",
+    )
+    _create_transaction(test_client, token, account_id, category_id, amount="150.00")
+
+    assert _january_row(test_client, token, category_id)["actual"] == "1850.00"
+
+
+def test_plan_child_of_income_parent_counts_money_in_as_positive(test_client) -> None:
+    """
+    A child inherits income from its parent, the same rule the frontend uses
+    (incomeCategoryIds in lib/cashFlow.ts), even without its own flag.
+    """
+    token, account_id, _ = _setup(test_client)
+    parent_id = _create_category(test_client, token, "Earnings", is_income=True)
+    child_id = _create_category(test_client, token, "Tips", parent_category_id=parent_id)
+    _create_transaction(
+        test_client, token, account_id, child_id,
+        amount="60.00", transaction_type="income",
+    )
+
+    assert _january_row(test_client, token, child_id)["actual"] == "60.00"

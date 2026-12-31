@@ -43,6 +43,7 @@ from app.schemas.schedule import (
 )
 from app.services.auth import get_current_user
 from app.services.catchup import catch_up_schedules
+from app.services.categories import income_category_ids
 from app.services.plan import get_next_occurrence
 
 
@@ -152,7 +153,9 @@ def _set_active(schedule: Schedule, active: bool, today: date) -> None:
     schedule.active = active
 
 
-def _build_sched_response(sched: Schedule, category: Category | None) -> dict:
+def _build_sched_response(
+    sched: Schedule, category: Category | None, income_ids: set[uuid.UUID]
+) -> dict:
     """
     Build a dict matching ScheduleResponse, adding category_name and
     category_icon from the related Category row.
@@ -160,6 +163,9 @@ def _build_sched_response(sched: Schedule, category: Category | None) -> dict:
     Same pattern as _build_tx_response in transactions.py — the new fields
     are not attributes on the Schedule ORM model, so we build a dict manually
     rather than returning the ORM object directly to Pydantic.
+
+    income_ids: the user's income categories (income_category_ids()). "Add now"
+    uses category_is_income to pick income or expense.
     """
     return {
         "id": sched.id,
@@ -188,7 +194,7 @@ def _build_sched_response(sched: Schedule, category: Category | None) -> dict:
         "next_occurrence": get_next_occurrence(sched) if sched.active else None,
         "category_name": category.name if category else None,
         "category_icon": category.icon if category else None,
-        "category_is_income": category.is_income if category else False,
+        "category_is_income": sched.category_id in income_ids,
     }
 
 
@@ -264,7 +270,7 @@ def create_schedule(
     db.add(schedule)
     db.commit()
     db.refresh(schedule)
-    return _build_sched_response(schedule, category)
+    return _build_sched_response(schedule, category, income_category_ids(current_user.id, db))
 
 
 from pydantic import BaseModel as _BaseModel
@@ -334,7 +340,8 @@ def list_schedules(
         cat_list = db.query(Category).filter(Category.id.in_(category_ids)).all()
         cat_map = {c.id: c for c in cat_list}
 
-    return [_build_sched_response(s, cat_map.get(s.category_id)) for s in schedules]
+    income_ids = income_category_ids(current_user.id, db)
+    return [_build_sched_response(s, cat_map.get(s.category_id), income_ids) for s in schedules]
 
 
 @router.get(
@@ -353,7 +360,7 @@ def get_schedule(
     """
     sched = _get_schedule_or_404(schedule_id, current_user.id, db)
     category = db.query(Category).filter(Category.id == sched.category_id).first() if sched.category_id else None
-    return _build_sched_response(sched, category)
+    return _build_sched_response(sched, category, income_category_ids(current_user.id, db))
 
 
 @router.put(
@@ -425,7 +432,7 @@ def update_schedule(
     db.refresh(schedule)
     # Look up the (potentially updated) category for the response
     category = db.query(Category).filter(Category.id == schedule.category_id).first() if schedule.category_id else None
-    return _build_sched_response(schedule, category)
+    return _build_sched_response(schedule, category, income_category_ids(current_user.id, db))
 
 
 @router.patch(
@@ -457,7 +464,7 @@ def toggle_active(
     db.commit()
     db.refresh(schedule)
     category = db.query(Category).filter(Category.id == schedule.category_id).first() if schedule.category_id else None
-    return _build_sched_response(schedule, category)
+    return _build_sched_response(schedule, category, income_category_ids(current_user.id, db))
 
 
 @router.delete(
