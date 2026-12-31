@@ -11,6 +11,7 @@ import { useState } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
 import type { SyntheticEvent } from 'react'
 import { getApiBaseUrl } from '../lib/api'
+import { isInstalledApp } from '../lib/installedApp'
 import PasswordToggleButton from '../components/PasswordToggleButton'
 import DemoButton from '../components/DemoButton'
 
@@ -43,7 +44,7 @@ function RegisterPage() {
             try {
                 const response = await axios.post(
                     `${getApiBaseUrl()}/api/v1/auth/login`,
-                    { email, password }
+                    { email, password, remember_me: isInstalledApp() }
                 )
                 localStorage.setItem('access_token', response.data.access_token)
                 localStorage.setItem('user_email', email.toLowerCase())

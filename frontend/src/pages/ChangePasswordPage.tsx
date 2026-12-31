@@ -8,7 +8,8 @@
 //   - Each field has a show/hide toggle button (👁️ / 🔒).
 //   - Client-side check: new password and confirm must match before the API call.
 //   - POST /api/v1/auth/change-password with the stored JWT.
-//   - On success: shows a success message and clears the fields.
+//   - On success: stores the new token, shows a message and clears the fields.
+//     Every other device is signed out.
 //   - On failure: surfaces the API's detail message (e.g. "Current password is incorrect.").
 
 import axios from 'axios'
@@ -44,11 +45,16 @@ function ChangePasswordPage() {
 
         const token = localStorage.getItem('access_token')
         try {
-            await axios.post(
+            const response = await axios.post(
                 `${getApiBaseUrl()}/api/v1/auth/change-password`,
                 { current_password: currentPassword, new_password: newPassword },
                 { headers: { Authorization: `Bearer ${token}` } }
             )
+            // Changing the password signs out every session, this one included.
+            // The API hands back a replacement token to carry on with here.
+            if (response.data?.access_token) {
+                localStorage.setItem('access_token', response.data.access_token)
+            }
             setSuccess(true)
             // Clear the fields so the form is ready for another change if needed.
             setCurrentPassword('')

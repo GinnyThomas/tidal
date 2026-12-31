@@ -15,6 +15,7 @@ import { useEffect, useState } from 'react'
 import { useNavigate, useLocation, Link } from 'react-router-dom'
 import type { SyntheticEvent } from 'react'
 import { getApiBaseUrl } from '../lib/api'
+import { isInstalledApp } from '../lib/installedApp'
 import PasswordToggleButton from '../components/PasswordToggleButton'
 import DemoButton from '../components/DemoButton'
 
@@ -22,6 +23,8 @@ function LoginPage() {
     const [email, setEmail] = useState('')
     const [password, setPassword] = useState('')
     const [showPassword, setShowPassword] = useState(false)
+    // On by default in the installed app: that's your own phone, not a shared browser.
+    const [rememberMe, setRememberMe] = useState(isInstalledApp)
     const [error, setError] = useState<string | null>(null)
     const navigate = useNavigate()
     // ResetPasswordPage redirects here with { passwordReset: true } on success.
@@ -43,7 +46,7 @@ function LoginPage() {
         try {
             const response = await axios.post(
                 `${getApiBaseUrl()}/api/v1/auth/login`,
-                { email, password }
+                { email, password, remember_me: rememberMe }
             )
             localStorage.setItem('access_token', response.data.access_token)
             // Store email so Layout can display it in the authenticated nav bar.
@@ -134,6 +137,16 @@ function LoginPage() {
                                 </Link>
                             </div>
                         </div>
+
+                        <label className="flex items-center gap-2 text-sm text-slate-300 cursor-pointer">
+                            <input
+                                type="checkbox"
+                                checked={rememberMe}
+                                onChange={(e) => setRememberMe(e.target.checked)}
+                                className="h-4 w-4 accent-sky-500"
+                            />
+                            Keep me signed in
+                        </label>
 
                         {error && (
                             <div className="bg-coral-500/10 border border-coral-500/30 rounded-lg px-3 py-2.5">

@@ -38,6 +38,12 @@ class Settings(BaseSettings):
     # a token is stolen, long enough not to annoy users.
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
 
+    # Lifetime when the user ticks "Keep me signed in" (the default in the
+    # installed app, where a 30-minute session means logging in every time).
+    # The web app renews it once half of this has passed, so opening Tidal in
+    # the second half keeps you signed in; leave it longer and it lapses.
+    REMEMBER_ME_EXPIRE_DAYS: int = 30
+
     # Human-readable application name, used in API responses and docs.
     APP_NAME: str = "Tidal"
 
