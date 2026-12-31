@@ -13,7 +13,7 @@ let isRefreshing = false
 /**
  * Decode a JWT payload without verifying the signature.
  */
-export function decodeJwtPayload(token: string): { exp?: number } | null {
+export function decodeJwtPayload(token: string): { exp?: number; iat?: number } | null {
     try {
         const parts = token.split('.')
         if (parts.length !== 3) return null
@@ -24,7 +24,14 @@ export function decodeJwtPayload(token: string): { exp?: number } | null {
     }
 }
 
-/** Check if token needs refresh (< 15 min remaining) and trigger it. */
+/**
+ * Renew the token once it's past half its life.
+ *
+ * Half, rather than a fixed time before expiry, because lifetimes differ: a
+ * 30-minute token renews in its last 15 minutes, and a 30-day one ("Keep me
+ * signed in") in its last 15 days, so opening the app now and then is enough.
+ * Tokens without `iat` were issued before it was added: 15 minutes, as then.
+ */
 export function checkAndRefreshToken(): void {
     const token = localStorage.getItem('access_token')
     if (!token || isRefreshing) return
@@ -33,7 +40,8 @@ export function checkAndRefreshToken(): void {
     if (!payload?.exp) return
 
     const secondsUntilExpiry = payload.exp - Date.now() / 1000
-    if (secondsUntilExpiry < 900) {
+    const renewWithin = payload.iat ? (payload.exp - payload.iat) / 2 : 900
+    if (secondsUntilExpiry < renewWithin) {
         isRefreshing = true
         axios.post(`${getApiBaseUrl()}/api/v1/auth/refresh`, null, {
             headers: { Authorization: `Bearer ${token}` },

@@ -2,12 +2,13 @@
 //
 // Purpose: Tests for ChangePasswordPage.
 //
-// Test strategy — five cases:
+// Test strategy — six cases:
 //   1. Three password fields and a submit button render.
 //   2. Mismatched new passwords show a client-side error (no API call).
 //   3. Correct input → API succeeds → success message shown.
 //   4. API returns 400 (wrong current password) → error message shown.
-//   5. Show/hide toggle changes the input type for the current password field.
+//   5. The token returned by the API replaces the stored one.
+//   6. Show/hide toggle changes the input type for the current password field.
 
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -53,6 +54,17 @@ describe('ChangePasswordPage', () => {
         await userEvent.type(screen.getByLabelText(/confirm new password/i), 'newpass456')
         await userEvent.click(screen.getByRole('button', { name: /change password/i }))
         expect(await screen.findByText(/password changed/i)).toBeInTheDocument()
+    })
+
+    it('stores the replacement token, since the old one was just revoked', async () => {
+        vi.mocked(axios.post).mockResolvedValueOnce({ data: { access_token: 'new-token' } })
+        render(<MemoryRouter><ChangePasswordPage /></MemoryRouter>)
+        await userEvent.type(screen.getByLabelText(/current password/i), 'oldpass123')
+        await userEvent.type(screen.getByLabelText(/^new password$/i), 'newpass456')
+        await userEvent.type(screen.getByLabelText(/confirm new password/i), 'newpass456')
+        await userEvent.click(screen.getByRole('button', { name: /change password/i }))
+        await screen.findByText(/password changed/i)
+        expect(localStorage.getItem('access_token')).toBe('new-token')
     })
 
     it('shows the API error when the current password is wrong', async () => {

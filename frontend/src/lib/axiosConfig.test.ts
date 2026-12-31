@@ -14,11 +14,13 @@ import { getApiBaseUrl } from './api'
 /**
  * Build a fake JWT with a specific exp timestamp.
  */
-function fakeJwt(expUnix: number): string {
+function fakeJwt(expUnix: number, iatUnix?: number): string {
     const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' }))
-    const payload = btoa(JSON.stringify({ sub: 'user-123', exp: expUnix }))
+    const payload = btoa(JSON.stringify({ sub: 'user-123', exp: expUnix, iat: iatUnix }))
     return `${header}.${payload}.fakesignature`
 }
+
+const DAY = 24 * 60 * 60
 
 describe('axiosConfig', () => {
     beforeEach(() => {
@@ -86,6 +88,28 @@ describe('axiosConfig', () => {
 
         // New token should be stored
         expect(localStorage.getItem('access_token')).toBe(newToken)
+    })
+
+    it('leaves a 30-day token alone during the first half of its life', () => {
+        const now = Date.now() / 1000
+        localStorage.setItem('access_token', fakeJwt(now + 20 * DAY, now - 10 * DAY))
+        const postSpy = vi.spyOn(axios, 'post')
+
+        checkAndRefreshToken()
+
+        expect(postSpy).not.toHaveBeenCalled()
+    })
+
+    it('renews a 30-day token once past half its life, long before it expires', () => {
+        // Waiting for the last 15 minutes would sign out anyone who didn't
+        // happen to open the app in that window.
+        const now = Date.now() / 1000
+        localStorage.setItem('access_token', fakeJwt(now + 14 * DAY, now - 16 * DAY))
+        const postSpy = vi.spyOn(axios, 'post').mockResolvedValueOnce({ data: {} })
+
+        checkAndRefreshToken()
+
+        expect(postSpy).toHaveBeenCalledTimes(1)
     })
 
     it('does not call refresh when no token in localStorage', () => {

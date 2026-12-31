@@ -17,6 +17,10 @@
 # backed by a fresh SQLite in-memory database. Each test starts with a
 # completely empty database, so tests cannot interfere with each other.
 
+from jose import jwt
+
+from app.config import settings
+
 
 # =============================================================================
 # Registration tests
@@ -237,7 +241,7 @@ def test_login_with_uppercase_email_succeeds(test_client) -> None:
 
 def test_change_password_success(test_client) -> None:
     """
-    Changing password with the correct current_password should return 204.
+    Changing password with the correct current_password should return 200.
     The user should then be able to log in using the new password.
     """
     # Arrange: register and log in to get a token
@@ -257,7 +261,7 @@ def test_change_password_success(test_client) -> None:
         json={"current_password": "securepassword", "new_password": "newpassword123"},
         headers={"Authorization": f"Bearer {token}"},
     )
-    assert response.status_code == 204
+    assert response.status_code == 200
 
     # Assert: can now log in with the new password
     new_login = test_client.post(
@@ -354,3 +358,64 @@ def test_refresh_token_returns_new_token(test_client) -> None:
         headers={"Authorization": f"Bearer {new_token}"},
     )
     assert accounts_response.status_code == 200
+
+
+# =============================================================================
+# "Keep me signed in"
+# =============================================================================
+
+
+def _register_and_login(test_client, **login_fields) -> str:
+    """Registers ginny@example.com (if needed) and returns a login token."""
+    credentials = {"email": "ginny@example.com", "password": "securepassword"}
+    test_client.post("/api/v1/auth/register", json=credentials)
+    response = test_client.post("/api/v1/auth/login", json={**credentials, **login_fields})
+    assert response.status_code == 200
+    return response.json()["access_token"]
+
+
+def _lifetime_minutes(token: str) -> float:
+    claims = jwt.get_unverified_claims(token)
+    return (claims["exp"] - claims["iat"]) / 60
+
+
+def _refresh(test_client, token: str):
+    return test_client.post("/api/v1/auth/refresh", headers={"Authorization": f"Bearer {token}"})
+
+
+def test_login_token_is_short_lived_by_default(test_client) -> None:
+    token = _register_and_login(test_client)
+    assert _lifetime_minutes(token) == settings.ACCESS_TOKEN_EXPIRE_MINUTES
+
+
+def test_login_with_remember_me_returns_a_long_lived_token(test_client) -> None:
+    token = _register_and_login(test_client, remember_me=True)
+    assert _lifetime_minutes(token) == settings.REMEMBER_ME_EXPIRE_DAYS * 24 * 60
+
+
+def test_refresh_keeps_the_kind_of_session_it_was_given(test_client) -> None:
+    """A remembered session stays long; a short one can't be upgraded by refreshing."""
+    remembered = _refresh(test_client, _register_and_login(test_client, remember_me=True))
+    short = _refresh(test_client, _register_and_login(test_client))
+
+    assert _lifetime_minutes(remembered.json()["access_token"]) == settings.REMEMBER_ME_EXPIRE_DAYS * 24 * 60
+    assert _lifetime_minutes(short.json()["access_token"]) == settings.ACCESS_TOKEN_EXPIRE_MINUTES
+
+
+def test_change_password_signs_out_other_devices_but_not_this_one(test_client) -> None:
+    """The way to cut off a lost phone: its long-lived token must stop working."""
+    lost_phone = _register_and_login(test_client, remember_me=True)
+    laptop = _register_and_login(test_client, remember_me=True)
+
+    response = test_client.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": "securepassword", "new_password": "newpassword123"},
+        headers={"Authorization": f"Bearer {laptop}"},
+    )
+
+    assert response.status_code == 200
+    new_laptop_token = response.json()["access_token"]
+    assert _refresh(test_client, lost_phone).status_code == 401
+    assert _refresh(test_client, new_laptop_token).status_code == 200
+    # This device stays remembered.
+    assert _lifetime_minutes(new_laptop_token) == settings.REMEMBER_ME_EXPIRE_DAYS * 24 * 60

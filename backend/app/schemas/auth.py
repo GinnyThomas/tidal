@@ -17,10 +17,13 @@ class LoginRequest(BaseModel):
     email format is invalid, we return 422 before any DB query runs.
     (A real login with a malformed email would fail anyway, but 422 is
     more informative than 401 for a clearly-invalid input.)
+
+    remember_me: ask for a long-lived session (REMEMBER_ME_EXPIRE_DAYS).
     """
 
     email: EmailStr
     password: str
+    remember_me: bool = False
 
 
 class ChangePasswordRequest(BaseModel):
