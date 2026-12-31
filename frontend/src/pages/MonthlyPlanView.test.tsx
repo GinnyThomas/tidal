@@ -602,6 +602,27 @@ describe('MonthlyPlanView', () => {
         expect(screen.getByRole('button', { name: /reallocate from food/i })).toBeInTheDocument()
     })
 
+    // On phones the page itself scrolls, so the form (above the table) can open
+    // far off-screen from the row that was tapped
+    it('scrolls the reallocation form into view when it opens', async () => {
+        const user = userEvent.setup()
+        const scrollSpy = vi.spyOn(Element.prototype, 'scrollIntoView')
+        vi.mocked(axios.get).mockImplementation((url) =>
+            Promise.resolve({ data: String(url).includes('/plan/') ? makePlan([{}]) : [] }) as never
+        )
+        try {
+            render(<MemoryRouter><MonthlyPlanView /></MemoryRouter>)
+            await user.click(await screen.findByRole('button', { name: /reallocate from food/i }))
+
+            await waitFor(() => expect(scrollSpy).toHaveBeenCalled())
+            expect(scrollSpy.mock.contexts[0]).toContainElement(
+                screen.getByRole('heading', { name: /reallocate budget/i })
+            )
+        } finally {
+            scrollSpy.mockRestore()
+        }
+    })
+
     it('shows reallocation history when data exists', async () => {
         vi.mocked(axios.get)
             .mockResolvedValueOnce({ data: makePlan([

@@ -654,28 +654,28 @@ function AnnualView() {
 
     return (
         <Layout>
-            <div className="w-full px-4">
+            <div className="w-full sm:px-4">
 
                 {/* Year navigation */}
                 <div className="flex items-center justify-between mb-6 no-print">
                     <button
                         onClick={() => setYear((y) => y - 1)}
-                        className="bg-ocean-800 hover:bg-ocean-700 border border-ocean-600 text-slate-300 hover:text-sky-400 px-4 py-2 rounded-lg transition-colors cursor-pointer text-sm font-medium"
+                        className="bg-ocean-800 hover:bg-ocean-700 border border-ocean-600 text-slate-300 hover:text-sky-400 px-4 py-2 rounded-lg transition-colors cursor-pointer text-sm font-medium whitespace-nowrap"
                     >
                         {'< Prev'}
                     </button>
                     <h2 className="text-2xl font-bold text-slate-100">{year}</h2>
                     <button
                         onClick={() => setYear((y) => y + 1)}
-                        className="bg-ocean-800 hover:bg-ocean-700 border border-ocean-600 text-slate-300 hover:text-sky-400 px-4 py-2 rounded-lg transition-colors cursor-pointer text-sm font-medium"
+                        className="bg-ocean-800 hover:bg-ocean-700 border border-ocean-600 text-slate-300 hover:text-sky-400 px-4 py-2 rounded-lg transition-colors cursor-pointer text-sm font-medium whitespace-nowrap"
                     >
                         {'Next >'}
                     </button>
                 </div>
 
                 {/* Budget group filter + export buttons */}
-                <div className="flex justify-end items-center gap-4 mb-4 no-print">
-                    <label className="flex items-center gap-2 text-sm text-slate-300 cursor-pointer">
+                <div className="flex flex-wrap justify-end items-end sm:items-center gap-3 sm:gap-4 mb-4 no-print">
+                    <label className="max-sm:w-full flex items-center gap-2 text-sm text-slate-300 cursor-pointer">
                         <input
                             type="checkbox"
                             checked={showCashFlow}
@@ -684,7 +684,7 @@ function AnnualView() {
                         />
                         Show cash flow
                     </label>
-                    <div>
+                    <div className="max-sm:grow">
                         <label htmlFor="trackingStart" className="label-base">Tracking started</label>
                         <input
                             id="trackingStart"
@@ -700,7 +700,7 @@ function AnnualView() {
                         />
                         {trackingError && <p className="text-danger text-xs mt-1">{trackingError}</p>}
                     </div>
-                    <div>
+                    <div className="max-sm:grow">
                         <label htmlFor="filterGroup" className="label-base">Budget group</label>
                         <select
                             id="filterGroup"
@@ -715,14 +715,14 @@ function AnnualView() {
                     </div>
                     <button
                         onClick={() => window.print()}
-                        className="btn-ghost border border-ocean-600 rounded-lg px-3 py-2"
+                        className="btn-ghost border border-ocean-600 rounded-lg px-3 py-2 max-sm:py-3 max-sm:grow whitespace-nowrap"
                         aria-label="Download PDF"
                     >
                         Download PDF
                     </button>
                     <button
                         onClick={exportCsv}
-                        className="btn-ghost border border-ocean-600 rounded-lg px-3 py-2"
+                        className="btn-ghost border border-ocean-600 rounded-lg px-3 py-2 max-sm:py-3 max-sm:grow whitespace-nowrap"
                         aria-label="Export CSV"
                     >
                         Export CSV
@@ -749,8 +749,11 @@ function AnnualView() {
                     // sticky element's nearest scrolling ancestor to be this
                     // overflow-auto container — putting sticky on a <tr>
                     // inside an overflow-x-only wrapper doesn't work.
-                    <div className="overflow-x-auto overflow-y-auto max-h-[calc(100vh-200px)] rounded-xl border border-ocean-700 bg-ocean-800">
-                        <table className="w-full text-sm min-w-[900px]">
+                    //
+                    // On phones .annual-table (index.css) narrows the pinned
+                    // category column and the months, so about three months fit.
+                    <div className="overflow-x-auto overflow-y-auto max-h-[max(20rem,calc(100vh-200px))] max-sm:max-h-[calc(100dvh-6rem)] rounded-xl border border-ocean-700 bg-ocean-800">
+                        <table className="annual-table w-full text-sm min-w-[900px]">
                             <thead className="sticky top-0 z-10 bg-ocean-950">
                                 <tr className="border-b border-ocean-700 bg-ocean-950">
                                     <th className="text-left px-4 py-3 text-slate-400 font-medium sticky left-0 z-20 bg-ocean-950">Category</th>
@@ -779,7 +782,9 @@ function AnnualView() {
                                                 {/* Group header */}
                                                 <tr className="bg-ocean-950/60">
                                                     <td colSpan={14} className="px-4 py-2 text-slate-500 text-xs font-semibold tracking-wider uppercase sticky left-0 z-[5] bg-ocean-950">
-                                                        ── {sectionGroup} ──
+                                                        {/* The cell spans the whole table, so the label itself
+                                                            is what has to stay put when sliding sideways */}
+                                                        <span className="sticky left-4 max-sm:left-2">── {sectionGroup} ──</span>
                                                     </td>
                                                 </tr>
 
@@ -787,7 +792,7 @@ function AnnualView() {
                                                 {showCashFlow && (
                                                     <tr className="bg-ocean-900/40 border-b border-ocean-700/30">
                                                         <td className="px-4 py-2 text-slate-400 text-sm italic sticky left-0 z-[5] bg-ocean-900">Opening Balance</td>
-                                                        <td colSpan={12} className="px-3 py-2 text-right text-sm">
+                                                        <td colSpan={12} className="px-3 py-2 text-right max-sm:text-left text-sm">
                                                             {renderOBCell(sectionGroup, sectionGroup)}
                                                         </td>
                                                         <td className="px-4 py-2"></td>
@@ -839,7 +844,7 @@ function AnnualView() {
                                                 {showCashFlow && (
                                                     <tr className="bg-ocean-900/40 border-b border-ocean-700/30">
                                                         <td className="px-4 py-2 text-slate-400 text-sm italic sticky left-0 z-[5] bg-ocean-900">Opening Balance</td>
-                                                        <td colSpan={12} className="px-3 py-2 text-right text-sm">
+                                                        <td colSpan={12} className="px-3 py-2 text-right max-sm:text-left text-sm">
                                                             {renderOBCell(flatGroup, flatCarryRowsGroup)}
                                                         </td>
                                                         <td className="px-4 py-2"></td>
