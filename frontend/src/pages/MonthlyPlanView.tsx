@@ -558,24 +558,24 @@ function MonthlyPlanView() {
                 <div className="flex items-center justify-between mb-6 no-print">
                     <button
                         onClick={handlePrev}
-                        className="bg-ocean-800 hover:bg-ocean-700 border border-ocean-600 text-slate-300 hover:text-sky-400 px-4 py-2 rounded-lg transition-colors cursor-pointer text-sm font-medium"
+                        className="bg-ocean-800 hover:bg-ocean-700 border border-ocean-600 text-slate-300 hover:text-sky-400 px-4 py-2 rounded-lg transition-colors cursor-pointer text-sm font-medium whitespace-nowrap"
                     >
                         {'< Prev'}
                     </button>
-                    <h2 className="text-2xl font-bold text-slate-100" style={{ display: 'inline', margin: '0 1rem' }}>
+                    <h2 className="text-xl sm:text-2xl text-center font-bold text-slate-100" style={{ display: 'inline', margin: '0 1rem' }}>
                         {formatMonth(year, month)}
                     </h2>
                     <button
                         onClick={handleNext}
-                        className="bg-ocean-800 hover:bg-ocean-700 border border-ocean-600 text-slate-300 hover:text-sky-400 px-4 py-2 rounded-lg transition-colors cursor-pointer text-sm font-medium"
+                        className="bg-ocean-800 hover:bg-ocean-700 border border-ocean-600 text-slate-300 hover:text-sky-400 px-4 py-2 rounded-lg transition-colors cursor-pointer text-sm font-medium whitespace-nowrap"
                     >
                         {'Next >'}
                     </button>
                 </div>
 
                 {/* Budget group filter + export buttons */}
-                <div className="flex justify-end items-center gap-4 mb-4 no-print">
-                    <div>
+                <div className="flex flex-wrap justify-end items-end sm:items-center gap-3 sm:gap-4 mb-4 no-print">
+                    <div className="max-sm:grow">
                         <label htmlFor="filterGroup" className="label-base">Budget group</label>
                         <select
                             id="filterGroup"
@@ -590,14 +590,14 @@ function MonthlyPlanView() {
                     </div>
                     <button
                         onClick={() => window.print()}
-                        className="btn-ghost border border-ocean-600 rounded-lg px-3 py-2"
+                        className="btn-ghost border border-ocean-600 rounded-lg px-3 py-2 max-sm:py-3 max-sm:grow whitespace-nowrap"
                         aria-label="Download PDF"
                     >
                         Download PDF
                     </button>
                     <button
                         onClick={exportCsv}
-                        className="btn-ghost border border-ocean-600 rounded-lg px-3 py-2"
+                        className="btn-ghost border border-ocean-600 rounded-lg px-3 py-2 max-sm:py-3 max-sm:grow whitespace-nowrap"
                         aria-label="Export CSV"
                     >
                         Export CSV
@@ -634,8 +634,12 @@ function MonthlyPlanView() {
                     // scrolls. Sticky needs the scrolling ancestor to be this
                     // overflow-auto container — on a <tr> inside an
                     // overflow-x-only wrapper it silently does nothing.
-                    <div className="overflow-x-auto overflow-y-auto max-h-[calc(100vh-200px)] rounded-xl border border-ocean-700 bg-ocean-800">
-                        <table className="w-full text-sm min-w-[480px]">
+                    //
+                    // On phones, .plan-scroller / .plan-table (index.css) stack
+                    // each row instead: name on one line, its four figures below,
+                    // so nothing needs sliding sideways.
+                    <div className="plan-scroller overflow-x-auto overflow-y-auto max-h-[max(20rem,calc(100vh-200px))] rounded-xl border border-ocean-700 bg-ocean-800">
+                        <table className="plan-table w-full text-sm min-w-[480px]">
                             <thead className="sticky top-0 z-10 bg-ocean-950">
                                 <tr className="border-b border-ocean-700 bg-ocean-950">
                                     <th className="text-left px-4 py-3 text-slate-400 font-medium">Category</th>

@@ -98,6 +98,36 @@
   .badge-teal { @apply text-xs font-medium px-2 py-0.5 rounded-full bg-teal-500/20 text-teal-400; }
 }
 
+/* ── Plan tables on phones ─────────────────────────────────────────────── */
+/* Below Tailwind's sm breakpoint (640px). Outside any @layer on purpose:
+   unlayered rules beat the cells' own padding / text-size utilities. */
+@media screen and (width < 40rem) {
+  /* Dashboard: every row becomes a 4-column grid, with the category name
+     across the top and Planned / Actual / Remaining / Pending below it. */
+  .plan-table, .plan-table thead, .plan-table tbody, .plan-table tfoot { display: block; }
+  .plan-table { min-width: 0; }
+  .plan-table tr { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .plan-table :is(td, th) { padding: 0 0.5rem 0.625rem; font-size: 0.8125rem; font-variant-numeric: tabular-nums; }
+  .plan-table td:first-child { grid-column: 1 / -1; padding: 0.625rem 0.75rem 0.25rem; font-size: 0.875rem; }
+  /* Schedule rows keep their indent (deeper under a child category) */
+  .plan-table td.pl-6:first-child { padding-left: 1.5rem; }
+  .plan-table td.pl-10:first-child { padding-left: 3rem; }
+  .plan-table td:first-child > div { justify-content: space-between; }
+  .plan-table th { padding-block: 0.625rem; }
+  .plan-table th:first-child { display: none; }
+
+  /* With nothing to slide sideways, the page itself scrolls instead of a box
+     within it, and the headings pin below the nav bar (~65px). clip, unlike
+     hidden or auto, keeps the rounded corners without capturing sticky. */
+  .plan-scroller { max-height: none; overflow: clip; }
+  .plan-table thead { top: 4rem; }
+
+  /* Annual: twelve months can't fit, so it still slides, but compactly */
+  .annual-table :is(td, th) { padding-inline: 0.375rem; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+  .annual-table :is(td, th):first-child:not([colspan]) { min-width: 6.75rem; max-width: 6.75rem; padding-left: 0.5rem; overflow-wrap: break-word; }
+  .annual-table td.pl-8:first-child { padding-left: 1rem; }
+}
+
 /* ── Print styles ──────────────────────────────────────────────────────── */
 /* Hide navigation, controls, and non-data elements when printing or
    exporting to PDF via window.print(). Tables print cleanly with a

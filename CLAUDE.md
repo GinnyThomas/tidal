@@ -153,6 +153,12 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
   a lost phone) and returns a fresh token for this device. 403 for the public demo account
   (`app/demo.py`), and its nav link is hidden: one visitor could otherwise lock out the rest
 
+**Phone Layout (below 640px, end of `index.css`):**
+- Dashboard: `.plan-table` stacks each row (name on one line, its four figures below), so nothing slides
+  sideways; the page scrolls and the headings pin under the nav (`top: 4rem` = nav height)
+- Annual: `.annual-table` still slides, with narrower pinned categories and months (about three fit)
+- These rules are unlayered on purpose, so they beat the cells' Tailwind padding / text-size classes
+
 **Bank Feeds (step 1 of 3 — `/bank-feeds`, `BankFeedsPage.tsx`):**
 - Two providers. **Enable Banking** (licensed aggregator; free "restricted" mode for
   your OWN accounts only, EEA banks only — no UK). **BankSync** (banksync.io, $7/mo
