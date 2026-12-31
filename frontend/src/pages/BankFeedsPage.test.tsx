@@ -564,7 +564,8 @@ describe('BankFeedsPage', () => {
                 expect(screen.getByText(/keep this tab open/i)).toBeInTheDocument()
                 finishA(ok(1))
                 await screen.findByRole('button', { name: /sync all \(2\)/i })
-                expect(closeTab()).toBe(false)
+                // The listener goes in an effect cleanup, which can run just after the button is back.
+                await waitFor(() => expect(closeTab()).toBe(false))
             })
         })
     })
