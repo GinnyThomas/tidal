@@ -40,11 +40,14 @@ function BankFeedSyncProvider({ children }: { children: ReactNode }) {
     const runningRef = useRef(0)
 
     const setMessage = useCallback((linkId: string, text: string, isError: boolean) =>
-        setMessages(prev => ({ ...prev, [linkId]: { text, isError, syncedAt: prev[linkId]?.syncedAt } })), [])
+        setMessages(prev => ({
+            ...prev,
+            [linkId]: { text, isError, at: new Date().toISOString(), syncedAt: prev[linkId]?.syncedAt },
+        })), [])
 
     // Called when leaving Bank Feeds. With nothing running, every result has
-    // been seen, and keeping it could hide a newer error from the daily job.
-    // During a sync they're kept, to be shown on return.
+    // been seen. During a sync they're kept, to be shown on return (unless
+    // the account has been synced again since: see currentMessage).
     const clearMessagesIfIdle = useCallback(() => {
         if (runningRef.current === 0) setMessages({})
     }, [])
@@ -62,12 +65,14 @@ function BankFeedSyncProvider({ children }: { children: ReactNode }) {
             )
             const result: SyncResult = res.data
             if (result.created > 0) annualPlanCache.clear()
+            const now = new Date().toISOString()
             setMessages(prev => ({
                 ...prev,
                 [linkId]: {
                     text: `${result.created} new, ${result.skipped_duplicates} already imported`,
                     isError: false,
-                    syncedAt: new Date().toISOString(),
+                    at: now,
+                    syncedAt: now,
                 },
             }))
             return undefined

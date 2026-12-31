@@ -145,6 +145,22 @@ describe('BankFeedsPage', () => {
         )
     })
 
+    it('can connect again if the browser stays on the page', async () => {
+        // E.g. Sync all was started meanwhile and the user cancelled leaving.
+        mockGets()
+        const assign = vi.fn()
+        vi.stubGlobal('location', { ...window.location, assign })
+        vi.mocked(axios.post).mockResolvedValueOnce({
+            data: { connection_id: 'conn-2', auth_url: 'https://bank.example/consent' },
+        })
+        renderPage()
+        await screen.findByRole('option', { name: 'Monzo' })
+        await userEvent.click(screen.getByRole('button', { name: /^connect$/i }))
+
+        await waitFor(() => expect(assign).toHaveBeenCalled())
+        await waitFor(() => expect(screen.getByRole('button', { name: /^connect$/i })).toBeEnabled())
+    })
+
     it('starts a connection and sends the browser to the bank', async () => {
         mockGets()
         const assign = vi.fn()
@@ -477,6 +493,50 @@ describe('BankFeedsPage', () => {
                 await comeBack()
 
                 expect(await screen.findByText(/last sync failed: key expired/i)).toBeInTheDocument()
+            })
+
+            // Runs Sync all to the end on another page, then returns to find
+            // account a as the server now has it.
+            const returnAfterFinishingAway = async (a: Record<string, unknown>) => {
+                const finishA = await startSyncAll()
+                let finishB: (value: unknown) => void = () => {}
+                vi.mocked(axios.post).mockReturnValueOnce(new Promise(resolve => { finishB = resolve }))
+                await leave()
+                finishA(ok(1))
+                await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2))
+                finishB(ok(2))
+                mockGets({ connections: [makeConnection({ accounts: [link('a', a), link('b')] })] })
+                await comeBack()
+                await screen.findByRole('button', { name: /sync all \(2\)/i })
+            }
+
+            it('shows a newer daily job failure over a result that finished while away', async () => {
+                await returnAfterFinishingAway({
+                    last_sync_attempt_at: new Date(Date.now() + 3_600_000).toISOString(),
+                    last_sync_error: 'Key expired.',
+                })
+
+                expect(screen.getByText(/last sync failed: key expired/i)).toBeInTheDocument()
+                expect(screen.queryByText(/1 new, 0 already imported/i)).not.toBeInTheDocument()
+                expect(screen.getByText(/2 new, 0 already imported/i)).toBeInTheDocument()
+            })
+
+            it('shows the later of the two last synced dates', async () => {
+                await returnAfterFinishingAway({
+                    last_synced_at: '2099-03-05T17:00:00Z',
+                    last_sync_attempt_at: '2099-03-05T17:00:00Z',
+                })
+
+                expect(screen.getByText(/last synced 5 Mar 2099/i)).toBeInTheDocument()
+            })
+
+            it('disables Connect while running, as it would leave Tidal', async () => {
+                const finishA = await startSyncAll()
+                vi.mocked(axios.post).mockResolvedValueOnce(ok(2))
+                expect(screen.getByRole('button', { name: /^connect$/i })).toBeDisabled()
+                finishA(ok(1))
+                await screen.findByRole('button', { name: /sync all \(2\)/i })
+                expect(screen.getByRole('button', { name: /^connect$/i })).toBeEnabled()
             })
 
             it('stops when the user logs out', async () => {

@@ -10,6 +10,8 @@ export type SyncableLink = { id: string, provider: string }
 export type SyncMessage = {
     text: string
     isError: boolean
+    // When this message was recorded, to tell it from a later sync (e.g. the daily job).
+    at: string
     // When this account last synced successfully in this session, if it has.
     syncedAt?: string
 }

@@ -28,6 +28,7 @@ import { useLocation } from 'react-router-dom'
 import Layout from '../components/Layout'
 import { getApiBaseUrl } from '../lib/api'
 import { authHeaders, errorDetail, useBankFeedSync } from '../lib/bankFeedSync'
+import type { SyncMessage } from '../lib/bankFeedSync'
 
 type BankAccountLink = {
     id: string
@@ -76,6 +77,19 @@ const COUNTRIES = [
 ]
 
 const fmtDate = (iso: string) => new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+
+// Compared as times, not text: the server and the browser format them differently.
+const isAfter = (a: string | null, b: string) => a !== null && new Date(a) > new Date(b)
+
+// The message to show for an account, unless it has been synced again since,
+// e.g. by the daily job while the user was on another page: then the server's
+// own record (last_sync_error) is the current one.
+const currentMessage = (message: SyncMessage | undefined, link: BankAccountLink) =>
+    message && !isAfter(link.last_sync_attempt_at, message.at) ? message : undefined
+
+// The later of the server's last sync and one made in this session.
+const lastSynced = (message: SyncMessage | undefined, link: BankAccountLink) =>
+    message?.syncedAt && !isAfter(link.last_synced_at, message.syncedAt) ? message.syncedAt : link.last_synced_at
 
 function BankFeedsPage() {
     const location = useLocation()
@@ -164,6 +178,9 @@ function BankFeedsPage() {
             window.location.assign(res.data.auth_url)
         } catch (err) {
             setConnectError(errorDetail(err, 'Could not start connecting. Please try again.'))
+        } finally {
+            // Also after assign(): the user can cancel leaving (Sync all's
+            // beforeunload prompt), which doesn't throw.
             setConnecting(false)
         }
     }
@@ -285,7 +302,7 @@ function BankFeedsPage() {
                             </div>
                             <button
                                 onClick={handleConnect}
-                                disabled={!bank || connecting}
+                                disabled={!bank || connecting || syncingAll !== null}
                                 className="btn-primary cursor-pointer disabled:opacity-60"
                             >
                                 Connect
@@ -357,8 +374,8 @@ function BankFeedsPage() {
                                         {connection.accounts.map(link => {
                                             const label = link.name ?? 'Account'
                                             const options = accounts.filter(a => !link.currency || a.currency === link.currency)
-                                            const message = messages[link.id]
-                                            const lastSyncedAt = message?.syncedAt ?? link.last_synced_at
+                                            const message = currentMessage(messages[link.id], link)
+                                            const lastSyncedAt = lastSynced(messages[link.id], link)
                                             return (
                                                 <li key={link.id} className="py-3 flex flex-col sm:flex-row sm:items-center gap-3">
                                                     <div className="flex-1">
