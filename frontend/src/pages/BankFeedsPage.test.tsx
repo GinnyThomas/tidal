@@ -1,11 +1,12 @@
 // pages/BankFeedsPage.test.tsx
 
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router-dom'
+import { Link, MemoryRouter, Route, Routes } from 'react-router-dom'
 import { vi } from 'vitest'
 import axios from 'axios'
 import BankFeedsPage from './BankFeedsPage'
+import BankFeedSyncProvider from '../components/BankFeedSyncProvider'
 import { wait } from '../lib/wait'
 
 vi.mock('axios')
@@ -60,7 +61,24 @@ function mockGets({
     })
 }
 
-const renderPage = () => render(<MemoryRouter><BankFeedsPage /></MemoryRouter>)
+const renderPage = () => render(
+    <MemoryRouter><BankFeedSyncProvider><BankFeedsPage /></BankFeedSyncProvider></MemoryRouter>,
+)
+
+// Bank Feeds plus another page, with the provider above the routes as in App,
+// so tests can leave Bank Feeds and come back.
+const renderWithNavigation = () => render(
+    <MemoryRouter initialEntries={['/bank-feeds']}>
+        <BankFeedSyncProvider>
+            <Link to="/elsewhere">Leave</Link>
+            <Link to="/bank-feeds">Come back</Link>
+            <Routes>
+                <Route path="/bank-feeds" element={<BankFeedsPage />} />
+                <Route path="/elsewhere" element={<p>Another page</p>} />
+            </Routes>
+        </BankFeedSyncProvider>
+    </MemoryRouter>,
+)
 
 describe('BankFeedsPage', () => {
     beforeEach(() => {
@@ -405,6 +423,89 @@ describe('BankFeedsPage', () => {
             expect(await screen.findByText(/0 new, 0 already imported/i)).toBeInTheDocument()
             expect(screen.getByRole('button', { name: /sync all/i })).toBeDisabled()
             expect(screen.getByRole('button', { name: /syncing…/i })).toBeDisabled()
+        })
+
+        describe('when leaving the page', () => {
+            const ok = (created: number) => ({ data: { created, skipped_duplicates: 0, skipped_rows: [] } })
+            const leave = async () => {
+                await userEvent.click(screen.getByText('Leave'))
+                await screen.findByText('Another page')
+            }
+            const comeBack = () => userEvent.click(screen.getByText('Come back'))
+
+            // Starts Sync all over accounts a and b, holding a's request open.
+            const startSyncAll = async () => {
+                mockGets({ connections: [makeConnection({ accounts: [link('a'), link('b')] })] })
+                let finishA: (value: unknown) => void = () => {}
+                vi.mocked(axios.post).mockReturnValueOnce(new Promise(resolve => { finishA = resolve }))
+                renderWithNavigation()
+                await userEvent.click(await screen.findByRole('button', { name: /sync all/i }))
+                return (value: unknown) => finishA(value)
+            }
+
+            it('still shows progress on return, and cannot be started twice', async () => {
+                await startSyncAll()
+                await leave()
+                await comeBack()
+
+                expect(await screen.findByRole('button', { name: /syncing all \(0 of 2\)/i })).toBeDisabled()
+                expect(screen.getByRole('button', { name: /^syncing…/i })).toBeDisabled()
+                expect(axios.post).toHaveBeenCalledTimes(1)
+            })
+
+            it('carries on while away and shows the results on return', async () => {
+                const finishA = await startSyncAll()
+                vi.mocked(axios.post).mockResolvedValueOnce(ok(2))
+                await leave()
+                finishA(ok(1))
+                await waitFor(() => expect(axios.post).toHaveBeenCalledTimes(2))
+                await comeBack()
+
+                expect(await screen.findByText(/1 new, 0 already imported/i)).toBeInTheDocument()
+                expect(await screen.findByText(/2 new, 0 already imported/i)).toBeInTheDocument()
+                expect(await screen.findByRole('button', { name: /sync all \(2\)/i })).toBeEnabled()
+            })
+
+            it('drops results already seen, so an old one cannot hide a newer failure', async () => {
+                const finishA = await startSyncAll()
+                vi.mocked(axios.post).mockResolvedValueOnce(ok(2))
+                finishA(ok(1))
+                await screen.findByText(/2 new, 0 already imported/i)
+                await screen.findByRole('button', { name: /sync all \(2\)/i })
+                await leave()
+                mockGets({ connections: [makeConnection({ accounts: [link('a', { last_sync_error: 'Key expired.' })] })] })
+                await comeBack()
+
+                expect(await screen.findByText(/last sync failed: key expired/i)).toBeInTheDocument()
+            })
+
+            it('stops when the user logs out', async () => {
+                const finishA = await startSyncAll()
+                await leave()
+                localStorage.removeItem('access_token')
+                finishA(ok(1))
+                localStorage.setItem('access_token', 'someone-else')
+                localStorage.setItem('user_email', 'other@example.com')
+                await comeBack()
+
+                expect(await screen.findByRole('button', { name: /sync all \(2\)/i })).toBeEnabled()
+                expect(axios.post).toHaveBeenCalledTimes(1)
+            })
+
+            it('warns before closing or reloading the tab, only while running', async () => {
+                const closeTab = () => {
+                    const event = new Event('beforeunload', { cancelable: true })
+                    window.dispatchEvent(event)
+                    return event.defaultPrevented
+                }
+                const finishA = await startSyncAll()
+                vi.mocked(axios.post).mockResolvedValueOnce(ok(2))
+                expect(closeTab()).toBe(true)
+                expect(screen.getByText(/keep this tab open/i)).toBeInTheDocument()
+                finishA(ok(1))
+                await screen.findByRole('button', { name: /sync all \(2\)/i })
+                expect(closeTab()).toBe(false)
+            })
         })
     })
 
