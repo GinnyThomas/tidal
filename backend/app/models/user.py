@@ -70,7 +70,7 @@ class User(Base):
     #
     # Copied into every JWT as the `ver` claim. get_current_user rejects a
     # token whose `ver` doesn't match, so bumping this logs out every existing
-    # session at once (done on password reset). Without it a stolen token
+    # session at once (done on password reset and change). Without it a stolen token
     # could be silently refreshed forever, even after the password changed.
     # server_default="0": existing rows get 0 when the column is added.
     token_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")

@@ -94,12 +94,19 @@ def verify_password(plain: str, hashed: str) -> bool:
     return pwd_context.verify(plain, hashed)
 
 
-def create_token_for_user(user: User) -> str:
-    """JWT for `user`: `sub` identifies them, `ver` ties the token to their current token_version."""
-    return create_access_token(data={"sub": str(user.id), "ver": user.token_version})
+def create_token_for_user(user: User, remember_me: bool = False) -> str:
+    """
+    JWT for `user`: `sub` identifies them, `ver` ties the token to their
+    current token_version, and `rem` marks a "Keep me signed in" session so
+    that refreshing it gives another long one (see is_remembered_session).
+    """
+    data = {"sub": str(user.id), "ver": user.token_version, "rem": remember_me}
+    if remember_me:
+        return create_access_token(data, timedelta(days=settings.REMEMBER_ME_EXPIRE_DAYS))
+    return create_access_token(data)
 
 
-def create_access_token(data: dict) -> str:
+def create_access_token(data: dict, lifetime: Optional[timedelta] = None) -> str:
     """
     Creates a signed JWT (JSON Web Token) containing the given payload data.
 
@@ -111,12 +118,16 @@ def create_access_token(data: dict) -> str:
 
     We add `exp` (expiry) automatically. After expiry, jwt.decode() raises
     JWTError, which our get_current_user turns into a 401 response.
+
+    We also add `iat` (issued at), so the frontend can tell how far through
+    its life a token is and when to renew it.
+
+    lifetime: defaults to ACCESS_TOKEN_EXPIRE_MINUTES.
     """
-    to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + timedelta(
-        minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
-    )
-    to_encode["exp"] = expire
+    if lifetime is None:
+        lifetime = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
+    now = datetime.now(timezone.utc)
+    to_encode = {**data, "iat": now, "exp": now + lifetime}
 
     return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
 
@@ -184,3 +195,21 @@ def get_current_user(
         raise credentials_error
 
     return user
+
+
+def is_remembered_session(
+    credentials: HTTPAuthorizationCredentials = Depends(http_bearer),
+) -> bool:
+    """
+    FastAPI dependency: was this request's token issued with "Keep me signed in"?
+
+    Use it alongside get_current_user, which is what rejects bad tokens; here
+    they just count as not remembered. Tokens without `rem` predate it: False.
+    """
+    try:
+        payload = jwt.decode(
+            credentials.credentials, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
+        )
+    except JWTError:
+        return False
+    return payload.get("rem") is True

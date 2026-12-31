@@ -25,6 +25,7 @@ import { useState } from 'react'
 import { useLocation, useNavigate, Link } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import { annualPlanCache } from '../lib/annualPlanCache'
+import { DEMO_EMAIL } from '../lib/demo'
 
 type Props = {
     children: ReactNode
@@ -39,6 +40,8 @@ function Layout({ children }: Props) {
     // Email is stored in localStorage at login/register time so it can be
     // displayed without a separate API call to /api/v1/users/me.
     const userEmail = localStorage.getItem('user_email') ?? ''
+    // Visitors share the demo account, so the API refuses to change its password.
+    const canChangePassword = userEmail.toLowerCase() !== DEMO_EMAIL
 
     const handleLogout = () => {
         localStorage.removeItem('access_token')
@@ -99,12 +102,14 @@ function Layout({ children }: Props) {
                         {userEmail && (
                             <span className="text-sm text-slate-400">{userEmail}</span>
                         )}
-                        <Link
-                            to="/change-password"
-                            className="px-3 py-1.5 text-sm rounded border border-ocean-600 text-slate-300 hover:text-white hover:border-sky-500 transition-colors"
-                        >
-                            Change Password
-                        </Link>
+                        {canChangePassword && (
+                            <Link
+                                to="/change-password"
+                                className="px-3 py-1.5 text-sm rounded border border-ocean-600 text-slate-300 hover:text-white hover:border-sky-500 transition-colors"
+                            >
+                                Change Password
+                            </Link>
+                        )}
                         <button
                             onClick={handleLogout}
                             className="px-3 py-1.5 text-sm rounded border border-ocean-600 text-slate-300 hover:text-white hover:border-sky-500 transition-colors cursor-pointer"
@@ -149,13 +154,15 @@ function Layout({ children }: Props) {
                             {userEmail && (
                                 <span className="text-sm text-slate-400 px-3">{userEmail}</span>
                             )}
-                            <Link
-                                to="/change-password"
-                                className="px-3 py-1.5 text-sm rounded border border-ocean-600 text-slate-300 hover:text-white hover:border-sky-500 transition-colors"
-                                onClick={() => setMenuOpen(false)}
-                            >
-                                Change Password
-                            </Link>
+                            {canChangePassword && (
+                                <Link
+                                    to="/change-password"
+                                    className="px-3 py-1.5 text-sm rounded border border-ocean-600 text-slate-300 hover:text-white hover:border-sky-500 transition-colors"
+                                    onClick={() => setMenuOpen(false)}
+                                >
+                                    Change Password
+                                </Link>
+                            )}
                             <button
                                 onClick={() => { handleLogout(); setMenuOpen(false) }}
                                 className="px-3 py-1.5 text-sm rounded border border-ocean-600 text-slate-300 hover:text-white hover:border-sky-500 transition-colors cursor-pointer text-left"

@@ -94,6 +94,44 @@ describe('LoginPage', () => {
     })
 
     // =========================================================================
+    // Keep me signed in
+    // =========================================================================
+
+    async function logIn() {
+        vi.mocked(axios.post).mockResolvedValueOnce({ data: { access_token: 'fake-jwt-token' } })
+        await userEvent.type(screen.getByLabelText(/email/i), 'test@test.com')
+        await userEvent.type(screen.getByLabelText(/^password$/i, { selector: 'input' }), 'correctpassword')
+        await userEvent.click(screen.getByRole('button', { name: /log in/i }))
+    }
+
+    it('asks for a short session by default in a browser tab', async () => {
+        render(<MemoryRouter><LoginPage /></MemoryRouter>)
+        expect(screen.getByLabelText(/keep me signed in/i)).not.toBeChecked()
+        await logIn()
+        expect(axios.post).toHaveBeenCalledWith(
+            expect.stringContaining('/auth/login'),
+            { email: 'test@test.com', password: 'correctpassword', remember_me: false }
+        )
+    })
+
+    it('asks for a long session when "Keep me signed in" is ticked', async () => {
+        render(<MemoryRouter><LoginPage /></MemoryRouter>)
+        await userEvent.click(screen.getByLabelText(/keep me signed in/i))
+        await logIn()
+        expect(axios.post).toHaveBeenCalledWith(
+            expect.stringContaining('/auth/login'),
+            expect.objectContaining({ remember_me: true })
+        )
+    })
+
+    it('ticks "Keep me signed in" for you in the installed app', () => {
+        vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(display-mode: standalone)' }))
+        render(<MemoryRouter><LoginPage /></MemoryRouter>)
+        expect(screen.getByLabelText(/keep me signed in/i)).toBeChecked()
+        vi.unstubAllGlobals()
+    })
+
+    // =========================================================================
     // Show/hide password toggle
     // =========================================================================
 

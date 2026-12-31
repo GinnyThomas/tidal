@@ -7,7 +7,8 @@
 
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect } from 'vitest'
+import { DEMO_EMAIL } from '../lib/demo'
 import Layout from './Layout'
 
 function renderLayout() {
@@ -21,6 +22,8 @@ function renderLayout() {
 }
 
 describe('Layout', () => {
+    afterEach(() => localStorage.clear())
+
     it('pins the navigation bar to the top of the viewport', () => {
         renderLayout()
         const nav = screen.getByRole('navigation')
@@ -46,5 +49,15 @@ describe('Layout', () => {
         renderLayout()
         const links = screen.getAllByRole('link', { name: 'Debt' })
         expect(links[0]).toHaveAttribute('href', '/debt')
+    })
+
+    it.each([
+        ['ginny@example.com', 2], // desktop nav + mobile menu
+        [DEMO_EMAIL, 0],          // shared account: the API refuses to change its password
+    ])('shows %s %i Change Password links', (email, count) => {
+        localStorage.setItem('user_email', email)
+        renderLayout()
+        fireEvent.click(screen.getByRole('button', { name: 'Toggle menu' }))
+        expect(screen.queryAllByRole('link', { name: 'Change Password' })).toHaveLength(count)
     })
 })

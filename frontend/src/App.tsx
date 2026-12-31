@@ -20,17 +20,20 @@ import PrivacyPage from './pages/PrivacyPage.tsx'
 import TermsPage from './pages/TermsPage.tsx'
 import ProtectedRoute from './components/ProtectedRoute.tsx'
 import CatchUpProvider from './components/CatchUpProvider.tsx'
+import BankFeedSyncProvider from './components/BankFeedSyncProvider.tsx'
 
 // App defines the route tree only.
 // The standalone <h1>Tidal</h1> header has been replaced by the Layout
 // component's navigation bar (rendered inside each protected page).
 // LoginPage and RegisterPage show the Tidal brand in their own card headers.
 // CatchUpProvider wraps the entire route tree so catch-up runs once per
-// session, not on every route change.
+// session, not on every route change. BankFeedSyncProvider is there for the
+// same reason: a running bank sync outlives the page that started it.
 
 function App() {
   return (
     <CatchUpProvider>
+    <BankFeedSyncProvider>
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
@@ -55,6 +58,7 @@ function App() {
       <Route path="/bank-feeds/callback" element={<ProtectedRoute><BankFeedCallbackPage /></ProtectedRoute>} />
       <Route path="*" element={<Navigate to="/login" replace />} />
     </Routes>
+    </BankFeedSyncProvider>
     </CatchUpProvider>
   )
 }

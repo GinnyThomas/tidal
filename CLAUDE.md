@@ -42,9 +42,9 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 
 ---
 
-## All Phases Complete — 1149 Tests
+## All Phases Complete — 1177 Tests
 
-**482 backend (+13 skipped locally, mostly Postgres-only) · 667 frontend · 1149 total**
+**487 backend (+13 skipped locally, mostly Postgres-only) · 690 frontend · 1177 total**
 
 - ✅ Phase 0-7: Walking skeleton through Reallocation
 - ✅ Phase 8: Styling, mobile, demo account, annual view, drill-downs
@@ -141,6 +141,17 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 - LoginPage shows "Invalid Credentials" only for a 401, "valid email" for a 422; other failures (e.g. DB
   unreachable → 500) show a generic error
 
+**Installable App:**
+- `public/manifest.webmanifest` + icons + Apple tags in `index.html`. Starts at `/dashboard`
+  (`/` always goes to `/login`, even when signed in). PNGs are rendered from the `icon.svg` artwork
+- No service worker yet, on purpose: not needed to install, and it can serve stale code.
+  It arrives with offline mode
+- "Keep me signed in" on login → `remember_me` → `REMEMBER_ME_EXPIRE_DAYS` (30) token with a
+  `rem` claim, kept by `/refresh`. Off by default in a browser tab, on in the installed app
+- `/change-password` bumps `token_version` (every other device is signed out: the way to cut off
+  a lost phone) and returns a fresh token for this device. 403 for the public demo account
+  (`app/demo.py`), and its nav link is hidden: one visitor could otherwise lock out the rest
+
 **Bank Feeds (step 1 of 3 — `/bank-feeds`, `BankFeedsPage.tsx`):**
 - Two providers. **Enable Banking** (licensed aggregator; free "restricted" mode for
   your OWN accounts only, EEA banks only — no UK). **BankSync** (banksync.io, $7/mo
@@ -190,8 +201,12 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 - "Sync all" (frontend only): calls the per-link sync endpoint for each linked account on an
   unexpired connection, one at a time; BankSync syncs 7s apart (`SYNC_ALL_GAP_MS`, like the
   daily job). Other failures move on; a 429 skips only that provider's remaining accounts
-  ("Not synced: rate limit reached"). Linking, refresh and Remove are disabled while it runs;
-  in-flight syncs are a Set (`syncingIds`), so overlapping Sync nows keep Sync all disabled
+  ("Not synced: rate limit reached"). Connect, linking, refresh and Remove are disabled while it runs;
+  in-flight syncs are a Set (`syncingIds`), so overlapping Sync nows keep Sync all disabled.
+  State lives in `BankFeedSyncProvider` (app root, hook in `lib/bankFeedSync.ts`), so progress and
+  results survive visiting other pages (a result older than the link's `last_sync_attempt_at` gives
+  way to `last_sync_error`); logging out ends the run. Closing/reloading the tab still
+  stops it after the current account (`beforeunload` warns)
 - Sync goes through `services/importer.py` — the SAME code path as CSV import, so
   `external_id` (bank `entry_reference`) + `dedup_hash` stop double imports
 - Sync window: first 90 days; then from last sync minus 7 days (late bookings)
@@ -409,7 +424,9 @@ planned = schedule amounts + budget amounts per category per month:
 - `lib/categorySource.ts` — `CategorySource`, `describeCategorySource()` (suggested marker tooltip)
 - `lib/csvExport.ts` — `escapeCsvCell()`, `buildCsvContent()`, `downloadCsv()`
 - `lib/annualPlanCache.ts` — session cache, invalidated on mutations/logout
-- `lib/axiosConfig.ts` — 401 handler + JWT auto-refresh (< 15 min expiry)
+- `lib/axiosConfig.ts` — 401 handler + JWT auto-refresh (past half the token's life). Both ignore
+  responses to a token that has since been replaced or removed
+- `lib/installedApp.ts` — `isInstalledApp()`: opened from the home screen icon, not a browser tab
 - `lib/api.ts` — `getApiBaseUrl()`
 - `lib/wait.ts` — `wait(ms)` (own module so tests can mock delays)
 - `lib/csvTemplates.ts` + `lib/csvTemplates/` — bank template registry, `detectTemplate()`
@@ -441,7 +458,7 @@ planned = schedule amounts + budget amounts per category per month:
 - `group` reserved in PostgreSQL — quote as `"group"` in raw SQL
 - Supabase "No rows returned" = UPDATE/DELETE succeeded
 - Railway free tier cold starts ~30s
-- JWT auto-refresh triggers < 15 minutes remaining
+- JWT auto-refresh triggers past half the token's life (`iat`/`exp`): last 15 min of 30, or last 15 days of 30
 - Credit card balance: expenses increase, income/payments decrease
 - URL-encode category_id params via `new URLSearchParams({ category_id: id })`
 - category_id nullable on all transaction types (including expense/income)
@@ -465,8 +482,9 @@ planned = schedule amounts + budget amounts per category per month:
 - Google OAuth
 - Password reset: no domain verified with Resend yet, so emails only reach the Resend
   account owner; no rate limiting on `/forgot-password`
-- `/change-password` doesn't bump `token_version` (other sessions stay logged in);
-  doing so needs the endpoint to return a fresh token for the current session
+- The 30-day "Keep me signed in" token sits in localStorage, so an XSS bug could steal it.
+  An httpOnly cookie would be safer, but needs the API on the same site as the frontend
+  (Safari blocks third-party cookies between vercel.app and railway.app)
 - Per-schedule actual spend tracking
 
 ---
@@ -496,4 +514,4 @@ cd backend && ./scripts/refresh_demo.sh
 
 ---
 
-*Last updated: December 2026 — 1149 tests · Live at tidal-vert.vercel.app*
+*Last updated: December 2026 — 1177 tests · Live at tidal-vert.vercel.app*
