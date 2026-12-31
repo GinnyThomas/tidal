@@ -9,6 +9,8 @@ from typing import Optional, Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_serializer
 
+from app.services.category_suggestions import CategorySource
+
 
 # =============================================================================
 # Import endpoint schemas
@@ -31,6 +33,9 @@ class ImportTransactionRow(BaseModel):
     # Optional — lets the user assign a category during the review step
     # instead of editing every row after import.
     category_id: Optional[uuid.UUID] = None
+    # Sent when category_id is a suggestion the user left as it was, so it
+    # stays marked as a guess. Omitted = the user picked it.
+    category_source: Optional[CategorySource] = None
 
 
 class TransactionImportRequest(BaseModel):

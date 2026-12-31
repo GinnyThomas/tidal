@@ -1,7 +1,8 @@
 # tests/test_category_suggestions.py
 #
 # Tests for categorising imported transactions from the user's own history:
-#   - services/category_suggestions.py (normalise_payee, suggest_categories)
+#   - services/category_suggestions.py (normalise_payee, suggest_categories:
+#     schedule, then same amount, then a payee the user always files the same way)
 #   - POST /api/v1/transactions/category-suggestions   (CSV review pre-fill)
 #   - bank sync filling categories in (import_rows(suggest_categories_from_history=True))
 #   - GET  /api/v1/transactions/{id}/similar-uncategorised
@@ -9,6 +10,8 @@
 #   - GET  /api/v1/transactions?uncategorised=true
 
 import uuid
+from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 from sqlalchemy.orm import Session
@@ -16,9 +19,10 @@ from sqlalchemy.orm import Session
 from app.database import get_session_factory
 from app.main import app
 from app.models.account import Account
+from app.models.schedule import Schedule
 from app.models.transaction import Transaction
 from app.services.bank_feed_sync import sync_account
-from app.services.category_suggestions import normalise_payee
+from app.services.category_suggestions import CONSISTENT_CHOICES, normalise_payee
 from tests.bank_feed_fakes import FakeProvider, _feed_tx, seed_link, seed_user
 
 
@@ -38,10 +42,10 @@ def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
 
-def _create_account(test_client, token: str) -> str:
+def _create_account(test_client, token: str, currency: str = "GBP") -> str:
     response = test_client.post(
         "/api/v1/accounts",
-        json={"name": "Current", "account_type": "checking", "currency": "GBP"},
+        json={"name": "Current", "account_type": "checking", "currency": currency},
         headers=_auth(token),
     )
     assert response.status_code == 201, response.text
@@ -90,6 +94,48 @@ def _suggest(test_client, token: str, items: list[dict]) -> list[str | None]:
     return response.json()["suggestions"]
 
 
+def _suggest_for(
+    test_client, token: str, account_id: str, payee: str, amount: str,
+    date: str = "2026-03-28", transaction_type: str = "expense",
+) -> tuple[str | None, str | None]:
+    """(category_id, source) for one payment, with everything the CSV review sends."""
+    response = test_client.post(
+        "/api/v1/transactions/category-suggestions",
+        json={"account_id": account_id, "items": [
+            {"payee": payee, "amount": amount, "date": date, "transaction_type": transaction_type},
+        ]},
+        headers=_auth(token),
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    return body["suggestions"][0], body["sources"][0]
+
+
+def _new_category(test_client, token: str, **fields) -> str:
+    response = test_client.post("/api/v1/categories", json=fields, headers=_auth(token))
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
+def _expense_category(test_client, token: str) -> str:
+    return _new_category(test_client, token, name="Allowance")
+
+
+def _create_schedule(test_client, token: str, account_id: str, category_id: str, **overrides) -> str:
+    """Monthly, £150 to Grace Thomas on the 28th, since January 2026."""
+    response = test_client.post(
+        "/api/v1/schedules",
+        json={
+            "account_id": account_id, "category_id": category_id, "name": "Monthly allowance",
+            "payee": "Grace Thomas", "amount": "150.00", "currency": "GBP", "frequency": "monthly",
+            "start_date": "2026-01-28", "auto_generate": False, **overrides,
+        },
+        headers=_auth(token),
+    )
+    assert response.status_code == 201, response.text
+    return response.json()["id"]
+
+
 @pytest.fixture
 def db(test_client) -> Session:
     session = app.dependency_overrides[get_session_factory]()()
@@ -134,14 +180,142 @@ def test_suggests_category_used_for_same_payee(test_client) -> None:
     ]) == [groceries, None]
 
 
-def test_suggests_most_recent_category_for_payee(test_client) -> None:
+def test_mixed_payee_without_an_amount_match_gets_no_suggestion(test_client) -> None:
+    """Two different categories for one payee: guessing the latest is how
+    payments to a person ended up in the wrong budget."""
     token = _register_and_login(test_client)
     account_id = _create_account(test_client, token)
-    old, new = _category_ids(test_client, token)[:2]
-    _create_tx(test_client, token, account_id, "Tesco", new, date="2026-03-01")
-    _create_tx(test_client, token, account_id, "Tesco", old, date="2026-01-01")
+    travel, allowance = _category_ids(test_client, token)[:2]
+    _create_tx(test_client, token, account_id, "Grace Thomas", allowance, date="2026-01-01", amount="100.00")
+    _create_tx(test_client, token, account_id, "Grace Thomas", travel, date="2026-03-01", amount="150.00")
 
-    assert _suggest(test_client, token, [{"payee": "Tesco", "transaction_type": "expense"}]) == [new]
+    assert _suggest_for(test_client, token, account_id, "Grace Thomas", "42.00") == (None, None)
+
+
+def test_same_amount_beats_the_payees_latest_category(test_client) -> None:
+    token = _register_and_login(test_client)
+    account_id = _create_account(test_client, token)
+    travel, allowance = _category_ids(test_client, token)[:2]
+    _create_tx(test_client, token, account_id, "Grace Thomas", travel, date="2026-01-01", amount="100.00")
+    _create_tx(test_client, token, account_id, "Grace Thomas", allowance, date="2026-02-01", amount="100.00")
+    _create_tx(test_client, token, account_id, "Grace Thomas", travel, date="2026-03-01", amount="150.00")
+
+    # The latest payment of that amount, not the latest payment
+    assert _suggest_for(test_client, token, account_id, "Grace Thomas", "-100.00") == (allowance, "history")
+
+
+def test_same_amount_in_another_currency_is_not_a_match(test_client) -> None:
+    token = _register_and_login(test_client)
+    account_id = _create_account(test_client, token)
+    euros = _create_account(test_client, token, "EUR")
+    travel, allowance = _category_ids(test_client, token)[:2]
+    _create_tx(test_client, token, account_id, "Grace Thomas", allowance, amount="100.00")
+    _create_tx(test_client, token, account_id, "Grace Thomas", travel, amount="150.00")
+
+    assert _suggest_for(test_client, token, euros, "Grace Thomas", "100.00") == (None, None)
+
+
+def test_consistent_payee_is_suggested_whatever_the_amount(test_client) -> None:
+    """Only the last CONSISTENT_CHOICES count, so one old slip doesn't block it."""
+    token = _register_and_login(test_client)
+    account_id = _create_account(test_client, token)
+    utilities, old = _category_ids(test_client, token)[:2]
+    _create_tx(test_client, token, account_id, "Octopus Energy", old, date="2025-01-01", amount="1.00")
+    for month in range(1, CONSISTENT_CHOICES + 1):
+        _create_tx(
+            test_client, token, account_id, "Octopus Energy", utilities,
+            date=f"2026-0{month}-01", amount=f"{100 + month}.00",
+        )
+
+    assert _suggest_for(test_client, token, account_id, "Octopus Energy", "467.11") == (utilities, "history")
+
+
+# --- Schedules ---
+
+
+def test_schedule_beats_history(test_client) -> None:
+    token = _register_and_login(test_client)
+    account_id = _create_account(test_client, token)
+    travel, allowance = _category_ids(test_client, token)[:2]
+    _create_tx(test_client, token, account_id, "Grace Thomas", travel, amount="150.00")
+    _create_schedule(test_client, token, account_id, allowance)
+
+    assert _suggest_for(test_client, token, account_id, "Grace Thomas", "150.00") == (allowance, "schedule")
+
+
+@pytest.mark.parametrize(
+    ("schedule", "payment", "matches"),
+    [
+        ({}, {"date": "2026-03-23"}, True),                                  # 5 days early
+        ({}, {"date": "2026-04-02"}, True),                                  # 5 days late, next month
+        ({}, {"date": "2026-04-03"}, False),                                 # 6 days late
+        ({}, {"amount": "149.99"}, False),
+        ({}, {"payee": "Someone Else"}, False),
+        ({}, {"payee": "G Thomas"}, False),
+        ({"payee": "Grace"}, {}, True),                                      # whole words of the bank's text
+        ({"payee": "Grac"}, {}, False),                                      # not part of a word
+        ({"payee": None, "name": "Grace Thomas"}, {}, True),                 # name stands in for no payee
+        ({"payee": "Landlord", "name": "Grace Thomas"}, {}, False),
+        ({"end_date": "2026-02-01"}, {}, False),                             # ended
+        ({"start_date": "2026-06-28"}, {}, False),                           # not started
+        ({"currency": "EUR"}, {}, False),
+        ({}, {"transaction_type": "income"}, False),                         # expense category
+    ],
+)
+def test_schedule_matching_rules(test_client, schedule, payment, matches) -> None:
+    token = _register_and_login(test_client)
+    account_id = _create_account(test_client, token)
+    category = _expense_category(test_client, token)
+    _create_schedule(test_client, token, account_id, category, **schedule)
+
+    item = {"payee": "Grace Thomas", "amount": "150.00", **payment}
+    result = _suggest_for(test_client, token, account_id, **item)
+    assert result == ((category, "schedule") if matches else (None, None))
+
+
+def test_schedule_on_another_account_is_not_a_match(test_client) -> None:
+    token = _register_and_login(test_client)
+    account_id = _create_account(test_client, token)
+    other_account = _create_account(test_client, token)
+    _create_schedule(test_client, token, other_account, _category_ids(test_client, token)[0])
+
+    assert _suggest_for(test_client, token, account_id, "Grace Thomas", "150.00") == (None, None)
+
+
+def test_schedules_that_disagree_fall_through_to_history(test_client) -> None:
+    token = _register_and_login(test_client)
+    account_id = _create_account(test_client, token)
+    first, second = _category_ids(test_client, token)[:2]
+    _create_schedule(test_client, token, account_id, first)
+    _create_schedule(test_client, token, account_id, second)
+    _create_tx(test_client, token, account_id, "Grace Thomas", second, amount="150.00")
+
+    assert _suggest_for(test_client, token, account_id, "Grace Thomas", "150.00") == (second, "history")
+
+
+def test_income_schedule_matches_money_in(test_client) -> None:
+    """is_income is inherited: a child of an income category is income too."""
+    token = _register_and_login(test_client)
+    account_id = _create_account(test_client, token)
+    parent = _new_category(test_client, token, name="Lettings", is_income=True)
+    child = _new_category(test_client, token, name="Flat rent", parent_category_id=parent)
+    _create_schedule(test_client, token, account_id, child)
+
+    assert _suggest_for(
+        test_client, token, account_id, "Grace Thomas", "150.00", transaction_type="income",
+    ) == (child, "schedule")
+    assert _suggest_for(test_client, token, account_id, "Grace Thomas", "150.00") == (None, None)
+
+
+def test_suggestions_for_another_users_account_404(test_client) -> None:
+    other = _register_and_login(test_client, "other@example.com")
+    other_account = _create_account(test_client, other)
+    token = _register_and_login(test_client)
+    response = test_client.post(
+        "/api/v1/transactions/category-suggestions",
+        json={"account_id": other_account, "items": []}, headers=_auth(token),
+    )
+    assert response.status_code == 404
 
 
 def test_suggestion_does_not_cross_expense_and_income(test_client) -> None:
@@ -231,6 +405,121 @@ def test_bank_sync_categorises_from_history(test_client, db) -> None:
     assert imported["e2"] is None
 
 
+def _sync(db, link, feed_txs) -> dict[str, Transaction]:
+    fake = FakeProvider()
+    fake.transactions = feed_txs
+    sync_account(db, link, {"fake": fake})
+    ids = [t.external_id for t in feed_txs]
+    return {t.external_id: t for t in db.query(Transaction).filter(Transaction.external_id.in_(ids))}
+
+
+def _login_seeded(test_client, user) -> str:
+    return test_client.post(
+        "/api/v1/auth/login", json={"email": user.email, "password": "securepassword"},
+    ).json()["access_token"]
+
+
+def test_bank_sync_uses_schedule_then_amount_and_records_the_source(test_client, db) -> None:
+    """Two payments to one person on one day, each filed where it belongs."""
+    user = seed_user(test_client, db)
+    link = seed_link(db, user)
+    account = db.get(Account, link.account_id)
+    allowance, travel = (uuid.UUID(c) for c in _category_ids(test_client, _login_seeded(test_client, user))[:2])
+    paid_on = _feed_tx("x").date
+    db.add(Schedule(
+        user_id=user.id, account_id=account.id, category_id=allowance, name="Allowance",
+        payee="Grace Thomas", amount=Decimal("150.00"), currency=account.currency, frequency="monthly",
+        start_date=paid_on - timedelta(days=1),
+    ))
+    db.add(Transaction(
+        user_id=user.id, account_id=account.id, category_id=travel, date=paid_on - timedelta(days=30),
+        amount=100, currency=account.currency, transaction_type="expense", status="cleared",
+        payee="Grace Thomas",
+    ))
+    db.commit()
+
+    imported = _sync(db, link, [
+        _feed_tx("g150", "-150.00", "Grace Thomas"),
+        _feed_tx("g100", "-100.00", "Grace Thomas"),
+        _feed_tx("other", "-5.00", "Co-op"),
+    ])
+    assert (imported["g150"].category_id, imported["g150"].category_source) == (allowance, "schedule")
+    assert (imported["g100"].category_id, imported["g100"].category_source) == (travel, "history")
+    assert (imported["other"].category_id, imported["other"].category_source) == (None, None)
+
+
+def test_unconfirmed_guess_is_not_evidence_until_confirmed(test_client, db) -> None:
+    """A guess must not teach the next guess; saving it makes it the user's choice."""
+    user = seed_user(test_client, db)
+    link = seed_link(db, user)
+    token = _login_seeded(test_client, user)
+    category = _category_ids(test_client, token)[0]
+    account = db.get(Account, link.account_id)
+    guess = Transaction(
+        user_id=user.id, account_id=account.id, category_id=uuid.UUID(category), category_source="history",
+        date=date(2026, 1, 5), amount=20, currency=account.currency, transaction_type="expense",
+        status="pending", payee="Grace Thomas",
+    )
+    db.add(guess)
+    db.commit()
+    url = f"/api/v1/transactions/{guess.id}"
+
+    def suggested() -> str | None:
+        return _suggest(test_client, token, [{"payee": "Grace Thomas", "transaction_type": "expense"}])[0]
+
+    assert suggested() is None
+
+    # Changing something else (the status toggle) confirms nothing
+    body = test_client.put(url, json={"status": "cleared"}, headers=_auth(token)).json()
+    assert body["category_source"] == "history"
+    assert suggested() is None
+
+    body = test_client.put(url, json={"category_id": category}, headers=_auth(token)).json()
+    assert body["category_source"] is None
+    assert suggested() == category
+
+
+def test_csv_import_records_an_untouched_suggestion(test_client) -> None:
+    token = _register_and_login(test_client)
+    account_id = _create_account(test_client, token)
+    category = _category_ids(test_client, token)[0]
+    response = test_client.post(
+        "/api/v1/transactions/import",
+        json={"account_id": account_id, "transactions": [
+            {"date": "2026-02-01", "amount": "-4.00", "payee": "Kept", "category_id": category,
+             "category_source": "history"},
+            {"date": "2026-02-01", "amount": "-4.00", "payee": "Picked", "category_id": category},
+            {"date": "2026-02-01", "amount": "-4.00", "payee": "Cleared", "category_source": "history"},
+        ]},
+        headers=_auth(token),
+    )
+    assert response.status_code == 201, response.text
+    items = test_client.get("/api/v1/transactions", headers=_auth(token)).json()["items"]
+    assert {t["payee"]: t["category_source"] for t in items} == {
+        "Kept": "history", "Picked": None, "Cleared": None,
+    }
+
+
+def test_converting_a_guess_to_a_transfer_clears_the_source(test_client, db) -> None:
+    user = seed_user(test_client, db)
+    link = seed_link(db, user)
+    token = _login_seeded(test_client, user)
+    other_account = _create_account(test_client, token, db.get(Account, link.account_id).currency)
+    guess = Transaction(
+        user_id=user.id, account_id=link.account_id, category_id=uuid.UUID(_category_ids(test_client, token)[0]),
+        category_source="history", date=date(2026, 1, 5), amount=20, currency="GBP",
+        transaction_type="expense", status="cleared", payee="Savings",
+    )
+    db.add(guess)
+    db.commit()
+    response = test_client.post(
+        f"/api/v1/transactions/{guess.id}/convert-to-transfer",
+        json={"other_account_id": other_account}, headers=_auth(token),
+    )
+    assert response.status_code == 200, response.text
+    assert [t["category_source"] for t in response.json()] == [None, None]
+
+
 def test_csv_import_does_not_override_uncategorised_rows(test_client) -> None:
     """The review step pre-fills suggestions; a row sent without one stays uncategorised."""
     token = _register_and_login(test_client)
@@ -309,6 +598,33 @@ def test_apply_category_to_similar_updates_only_uncategorised_matches(test_clien
 
     assert category_of(match) == groceries
     assert category_of(keep) == other
+    assert category_of(different) is None
+
+
+def test_similar_is_limited_to_the_same_amount_for_a_mixed_payee(test_client) -> None:
+    token = _register_and_login(test_client)
+    account_id = _create_account(test_client, token)
+    allowance, travel = _category_ids(test_client, token)[:2]
+    source = _create_tx(test_client, token, account_id, "Grace Thomas", allowance, amount="150.00")
+    same = _create_tx(test_client, token, account_id, "Grace Thomas", None, amount="150.00")
+    different = _create_tx(test_client, token, account_id, "Grace Thomas", None, amount="100.00")
+    url = f"/api/v1/transactions/{source}"
+
+    # Only ever one category so far: both are offered
+    body = test_client.get(f"{url}/similar-uncategorised", headers=_auth(token)).json()
+    assert (body["count"], body["same_amount_only"]) == (2, False)
+
+    _create_tx(test_client, token, account_id, "Grace Thomas", travel, amount="30.00")
+    body = test_client.get(f"{url}/similar-uncategorised", headers=_auth(token)).json()
+    assert (body["count"], body["same_amount_only"]) == (1, True)
+
+    response = test_client.post(f"{url}/apply-category-to-similar", headers=_auth(token))
+    assert response.json() == {"updated": 1}
+
+    def category_of(tx_id: str) -> str | None:
+        return test_client.get(f"/api/v1/transactions/{tx_id}", headers=_auth(token)).json()["category_id"]
+
+    assert category_of(same) == allowance
     assert category_of(different) is None
 
 

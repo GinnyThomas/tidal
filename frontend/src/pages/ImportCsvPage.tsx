@@ -31,6 +31,8 @@ import type { CsvTemplate, ParsedRow, ParseFailedRow } from '../lib/csvTemplates
 import { parseDate, parseAmount, clampPayee } from '../lib/csvParsing'
 import { computeDedupHash } from '../lib/dedupHash'
 import { buildCategoryOptions } from '../lib/categories'
+import { describeCategorySource } from '../lib/categorySource'
+import type { CategorySource } from '../lib/categorySource'
 import { getApiBaseUrl } from '../lib/api'
 
 type Account = { id: string; name: string; currency: string }
@@ -42,9 +44,16 @@ type ClassifiedRow = ParsedRow & {
   // '' means uncategorised — assigned during the review step (per-row or
   // via "bulk assign") so the user doesn't have to edit every row afterwards.
   categoryId: string
-  // The category the user's history suggested for this payee ('' = none).
+  // The category suggested from the user's schedules or history ('' = none).
   // While categoryId still equals it, the row shows a "suggested" marker.
   suggestedCategoryId: string
+  // Where that suggestion came from (unset = none, or not reported).
+  suggestedSource?: CategorySource | null
+}
+
+// True while the row still has the category that was suggested for it.
+function isUntouchedSuggestion(row: ClassifiedRow): boolean {
+  return row.suggestedCategoryId !== '' && row.categoryId === row.suggestedCategoryId
 }
 
 type Step = 'pick' | 'mapping' | 'review' | 'done'
@@ -512,8 +521,8 @@ export default function ImportCsvPage() {
     )
   }
 
-  // Pre-fills each row's category from the user's history: the category they
-  // last gave the same payee (backend: services/category_suggestions.py).
+  // Pre-fills each row's category from the user's schedules and history
+  // (rules in the backend: services/category_suggestions.py).
   // Runs after the review table is shown, so a slow or failed request never
   // blocks the import — rows simply stay uncategorised. Only rows the user
   // hasn't picked a category for yet are filled in, and only while these are
@@ -524,8 +533,11 @@ export default function ImportCsvPage() {
       const resp = await axios.post(
         `${getApiBaseUrl()}/api/v1/transactions/category-suggestions`,
         {
+          account_id: selectedAccountId,
           items: rows.map(r => ({
             payee: r.payee,
+            amount: r.amount,
+            date: r.date,
             // Same rule as the import: positive = money in (TODO(refunds)).
             transaction_type: parseFloat(r.amount) > 0 ? 'income' : 'expense',
           })),
@@ -533,21 +545,29 @@ export default function ImportCsvPage() {
         { headers: authHeaders() },
       )
       const suggestions: unknown = resp.data?.suggestions
+      const sources: unknown = resp.data?.sources
       if (!Array.isArray(suggestions) || suggestions.length !== rows.length) return
       if (run !== reviewRunRef.current) return
       setClassifiedRows(prev => prev.map((r, i) => {
         const suggested = suggestions[i]
         if (typeof suggested !== 'string' || r.categoryId !== '') return r
-        return { ...r, categoryId: suggested, suggestedCategoryId: suggested }
+        const source = Array.isArray(sources) ? sources[i] as CategorySource | null : null
+        return { ...r, categoryId: suggested, suggestedCategoryId: suggested, suggestedSource: source }
       }))
     } catch {
       // Suggestions are a convenience: carry on without them.
     }
   }
 
+  // A category the user chose, even the suggested one, is no longer a guess:
+  // forgetting the suggestion removes the marker and imports it as their choice.
+  function withChosenCategory(row: ClassifiedRow, categoryId: string): ClassifiedRow {
+    return { ...row, categoryId, suggestedCategoryId: '', suggestedSource: null }
+  }
+
   function setRowCategory(index: number, categoryId: string) {
     setClassifiedRows(prev =>
-      prev.map((r, i) => i === index ? { ...r, categoryId } : r),
+      prev.map((r, i) => i === index ? withChosenCategory(r, categoryId) : r),
     )
   }
 
@@ -557,7 +577,7 @@ export default function ImportCsvPage() {
   function applyBulkCategory() {
     if (!bulkCategoryId) return
     setClassifiedRows(prev =>
-      prev.map(r => r.included ? { ...r, categoryId: bulkCategoryId } : r),
+      prev.map(r => r.included ? withChosenCategory(r, bulkCategoryId) : r),
     )
   }
 
@@ -579,6 +599,8 @@ export default function ImportCsvPage() {
             notes: r.notes,
             external_id: r.externalId,
             category_id: r.categoryId || null,
+            // Keeps an untouched suggestion marked as a guess after the import
+            category_source: isUntouchedSuggestion(r) ? r.suggestedSource ?? null : null,
           })),
         },
         { headers: authHeaders() },
@@ -802,10 +824,10 @@ export default function ImportCsvPage() {
                                 <option key={opt.id} value={opt.id}>{opt.label}</option>
                               ))}
                             </select>
-                            {row.suggestedCategoryId !== '' && row.categoryId === row.suggestedCategoryId && (
+                            {isUntouchedSuggestion(row) && (
                               <span
                                 className="ml-1 text-xs text-ocean-400"
-                                title="Category you last used for this payee"
+                                title={describeCategorySource(row.suggestedSource ?? null)}
                               >
                                 suggested
                               </span>
