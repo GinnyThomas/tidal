@@ -42,9 +42,9 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 
 ---
 
-## All Phases Complete — 1179 Tests
+## All Phases Complete — 1185 Tests
 
-**487 backend (+13 skipped locally, mostly Postgres-only) · 692 frontend · 1179 total**
+**493 backend (+13 skipped locally, mostly Postgres-only) · 692 frontend · 1185 total**
 
 - ✅ Phase 0-7: Walking skeleton through Reallocation
 - ✅ Phase 8: Styling, mobile, demo account, annual view, drill-downs
@@ -381,6 +381,9 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 - **transfer** — no category (category_id = NULL), creates two linked rows
 - **pending** — excluded from budget actual spend
 - **cleared/reconciled** — count toward actual spend
+- Plan actual/pending are **net** per category (`_signed_amount()` in `services/plan.py`): income/refunds
+  in an expense category lower its spend; expenses in an income category (own or parent's `is_income`)
+  lower its income. Can go negative
 - Credit card accounts: expenses increase balance, payments decrease
 - Transfer rows: disabled Edit button replaced with AddTransferForm edit mode
 
@@ -515,4 +518,4 @@ cd backend && ./scripts/refresh_demo.sh
 
 ---
 
-*Last updated: December 2026 — 1179 tests · Live at tidal-vert.vercel.app*
+*Last updated: December 2026 — 1185 tests · Live at tidal-vert.vercel.app*

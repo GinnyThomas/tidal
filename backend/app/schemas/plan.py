@@ -53,9 +53,11 @@ class PlanRow(BaseModel):
     One category's financial picture for a month.
 
     planned   — total of scheduled amounts that fall in this month.
-    actual    — sum of cleared + reconciled transaction amounts.
+    actual    — cleared + reconciled transactions, net: money out less money
+                back for an expense category, money in less money out for an
+                income one. Can be negative.
     remaining — planned minus actual (can be negative if overspent).
-    pending   — sum of pending transaction amounts (expected but not settled).
+    pending   — pending transactions, net the same way (expected, not settled).
     schedules — individual schedule breakdowns that make up the planned total.
     budgeted  — the budget part of planned (so reallocations = planned − both).
 
