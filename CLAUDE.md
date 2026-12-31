@@ -42,9 +42,9 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 
 ---
 
-## All Phases Complete — 1127 Tests
+## All Phases Complete — 1130 Tests
 
-**459 backend (+13 skipped locally, mostly Postgres-only) · 668 frontend · 1127 total**
+**460 backend (+13 skipped locally, mostly Postgres-only) · 670 frontend · 1130 total**
 
 - ✅ Phase 0-7: Walking skeleton through Reallocation
 - ✅ Phase 8: Styling, mobile, demo account, annual view, drill-downs
@@ -148,7 +148,8 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 - "Keep me signed in" on login → `remember_me` → `REMEMBER_ME_EXPIRE_DAYS` (30) token with a
   `rem` claim, kept by `/refresh`. Off by default in a browser tab, on in the installed app
 - `/change-password` bumps `token_version` (every other device is signed out: the way to cut off
-  a lost phone) and returns a fresh token for this device
+  a lost phone) and returns a fresh token for this device. 403 for the public demo account
+  (`app/demo.py`), and its nav link is hidden: one visitor could otherwise lock out the rest
 
 **Bank Feeds (step 1 of 3 — `/bank-feeds`, `BankFeedsPage.tsx`):**
 - Two providers. **Enable Banking** (licensed aggregator; free "restricted" mode for
@@ -494,4 +495,4 @@ cd backend && ./scripts/refresh_demo.sh
 
 ---
 
-*Last updated: December 2026 — 1127 tests · Live at tidal-vert.vercel.app*
+*Last updated: December 2026 — 1130 tests · Live at tidal-vert.vercel.app*

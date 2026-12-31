@@ -37,6 +37,7 @@ from decimal import Decimal
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from app.database import SessionLocal
+from app.demo import DEMO_EMAIL
 from app.models.account import Account
 from app.models.budget import Budget, BudgetOverride
 from app.models.category import Category
@@ -47,7 +48,6 @@ from app.models.user import User
 from app.services.auth import hash_password
 from app.services.categories import seed_default_categories
 
-DEMO_EMAIL = "demo@tidal.app"
 DEMO_PASSWORD = "TidalDemo2026!"
 
 

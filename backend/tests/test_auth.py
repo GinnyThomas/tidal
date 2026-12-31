@@ -20,6 +20,7 @@
 from jose import jwt
 
 from app.config import settings
+from app.demo import DEMO_EMAIL
 
 
 # =============================================================================
@@ -319,6 +320,25 @@ def test_duplicate_email_check_is_case_insensitive(test_client) -> None:
     )
 
     assert response.status_code == 400
+
+
+def test_change_password_is_blocked_for_the_demo_account(test_client) -> None:
+    """The demo login is public: one visitor must not be able to lock out the rest."""
+    credentials = {"email": DEMO_EMAIL, "password": "demopassword"}
+    test_client.post("/api/v1/auth/register", json=credentials)
+    login = test_client.post("/api/v1/auth/login", json=credentials)
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    response = test_client.post(
+        "/api/v1/auth/change-password",
+        json={"current_password": "demopassword", "new_password": "newpassword123"},
+        headers=headers,
+    )
+
+    assert response.status_code == 403
+    # Existing sessions and the public password both still work.
+    assert test_client.post("/api/v1/auth/refresh", headers=headers).status_code == 200
+    assert test_client.post("/api/v1/auth/login", json=credentials).status_code == 200
 
 
 # =============================================================================

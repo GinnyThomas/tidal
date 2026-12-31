@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.database import get_db, get_session_factory
+from app.demo import DEMO_EMAIL
 from app.models.user import User
 from app.schemas.auth import (
     ChangePasswordRequest,
@@ -208,7 +209,15 @@ def change_password(
 
     Returns a fresh token, because step 3 revoked the caller's own one too.
     The client must store it to stay signed in on this device.
+
+    403 for the demo account: everyone shares it, so one visitor changing the
+    password would sign out the others and break "Try Demo".
     """
+    if current_user.email.lower() == DEMO_EMAIL:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="The demo account's password can't be changed.",
+        )
     if not verify_password(body.current_password, current_user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
