@@ -105,8 +105,12 @@ export function comparePlans(
 
     const liveCategories = aggregateByCategory(live)
     const incomeIds = incomeCategoryIds(liveCategories)
+    // A group can come from a budget or schedule alone, so deleting that leaves
+    // the live category without one. Its group in the snapshot is then the best
+    // answer: 'General' could show euros spent as pounds.
+    const snapshotGroups = new Map(snapshot.categories.map(c => [c.category_id, c.group]))
     for (const [id, c] of liveCategories) {
-        const group = c.group ?? 'General'
+        const group = c.group ?? snapshotGroups.get(id) ?? 'General'
         const currency = currencyOf(group, live.opening_balances)
         const isIncome = incomeIds.has(id)
         const key = `${id}|${currency}|${isIncome}`

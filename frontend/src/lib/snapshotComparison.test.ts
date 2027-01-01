@@ -122,6 +122,19 @@ describe('comparePlans', () => {
         expect(sections[0].expenses[0]).toMatchObject({ original: 1200, now: 1200 })
     })
 
+    // Deleting the budget that gave a category its group leaves the live group null
+    it.each([['España', 'EUR'], ['UK', 'GBP']])(
+        'keeps a category in %s when its group has gone from the live plan', (group, currency) => {
+            const sections = comparePlans(
+                data({ categories: [category({ group })] }),
+                plan([row({ group: null, planned: '0.00', actual: '90.00' })]),
+                [0],
+            )
+            expect(sections.map(s => [s.group, s.currency])).toEqual([[group, currency]])
+            expect(sections[0].expensesTotal).toEqual({ original: 100, now: 0, actual: 90 })
+        },
+    )
+
     it('never compares pounds with euros when a category changed currency', () => {
         const sections = comparePlans(
             data({ categories: [category({ group: 'UK' })] }),

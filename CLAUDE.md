@@ -42,9 +42,9 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 
 ---
 
-## All Phases Complete — 1242 Tests
+## All Phases Complete — 1244 Tests
 
-**512 backend (+13 skipped locally, mostly Postgres-only) · 730 frontend · 1242 total**
+**512 backend (+13 skipped locally, mostly Postgres-only) · 732 frontend · 1244 total**
 
 - ✅ Phase 0-7: Walking skeleton through Reallocation
 - ✅ Phase 8: Styling, mobile, demo account, annual view, drill-downs
@@ -268,7 +268,8 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 - `services/snapshots.py` builds it from `get_monthly_plan()` + the Accounts page's balance calculation
 - Comparison is frontend only (`lib/snapshotComparison.ts`), on top of `lib/cashFlow.ts`, so it agrees with
   the Annual view. Categories match by id (current name shown). Never mixes currencies: a category moved to a
-  group in another currency shows as two rows. "Finished months" = `showsActuals()`
+  group in another currency shows as two rows. A category with no live group (its budget was deleted) keeps
+  its snapshot group, not General. "Finished months" = `showsActuals()`
 - Not yet: automatic monthly snapshots (the daily sync job is the pattern to copy)
 
 **Cash Flow (Annual View):**
@@ -547,4 +548,4 @@ cd backend && ./scripts/refresh_demo.sh
 
 ---
 
-*Last updated: January 2027 — 1242 tests · Live at tidal-vert.vercel.app*
+*Last updated: January 2027 — 1244 tests · Live at tidal-vert.vercel.app*
