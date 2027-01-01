@@ -284,6 +284,8 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
 - Footer: one "Net (CUR)" row per currency = income − expenses per month (`netByCurrency()`
   in `lib/cashFlow.ts`). A group's currency = its opening balance's, else `defaultGroupCurrency()`
   (España → EUR, else GBP). Never adds £ to €, or income to expenses. Same rows end the CSV
+- Closing Balance is bold, Net regular weight. One group showing: Closing Balance is the last row,
+  below Net. Several groups: each Closing Balance ends its own group's section, Net stays at the bottom
 - Default: cash flow ON
 
 **Suggested Categories (`services/category_suggestions.py`):**
