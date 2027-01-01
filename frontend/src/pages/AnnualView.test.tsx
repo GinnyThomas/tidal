@@ -965,6 +965,41 @@ describe('AnnualView', () => {
             expect(screen.queryByText('Total', { selector: 'td' })).not.toBeInTheDocument()
         })
 
+        // The running balance is the figure to read, so it's last and bold;
+        // net is supporting detail.
+        it('puts a bold closing balance below a regular-weight net (one group)', async () => {
+            vi.mocked(axios.get).mockResolvedValueOnce({
+                data: makeAnnualPlan(2026, {
+                    0: [makePlanRow({ category_name: 'Rent', planned: '1000.00', group: 'UK' })],
+                }),
+            })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+            await screen.findByText('Rent')
+
+            const rows = [...document.querySelectorAll('table tr')]
+            const closing = screen.getByText('Closing Balance').closest('tr')!
+            const net = screen.getByText('Net (GBP)').closest('tr')!
+            expect(rows.at(-1)).toBe(closing)
+            expect(rows.at(-2)).toBe(net)
+            closing.querySelectorAll('td').forEach((td) => expect(td).toHaveClass('font-bold'))
+            net.querySelectorAll('td').forEach((td) => expect(td).not.toHaveClass('font-bold'))
+        })
+
+        it('keeps each closing balance inside its own group when there are several', async () => {
+            vi.mocked(axios.get).mockResolvedValueOnce({ data: twoCurrencies() })
+
+            render(<MemoryRouter><AnnualView /></MemoryRouter>)
+            await screen.findByText('Rent')
+
+            const closings = screen.getAllByText('Closing Balance')
+            expect(closings).toHaveLength(2)
+            for (const label of closings) {
+                expect(label.closest('tbody')).not.toBeNull()
+                expect(label).toHaveClass('font-bold')
+            }
+        })
+
         it('uses the currency recorded on a group\'s opening balance', async () => {
             const plan = makeAnnualPlan(2026, {
                 0: [makePlanRow({ category_name: 'Bills', planned: '50.00', group: 'UK' })],

@@ -143,6 +143,9 @@
   html, body, #root { background: white !important; color: black !important; }
   table { font-size: 10px; background: white !important; color: black !important; }
   thead, tbody, tfoot, tr, th, td { background: transparent !important; color: black !important; }
+  /* Browsers repeat a <tfoot> at the bottom of every printed page. Ours hold
+     totals and the closing balance, so print them once, at the end. */
+  tfoot { display: table-row-group; }
   /* Remove the max-height scroll container so the full table prints */
   .overflow-y-auto { max-height: none !important; overflow: visible !important; }
 }

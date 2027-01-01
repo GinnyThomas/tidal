@@ -14,7 +14,9 @@
 //   Header row : Category | Jan | Feb | … | Dec | Total
 //   Body rows  : one row per active category (parent rows first, children indented)
 //   Footer rows: Net (GBP) / Net (EUR) … — income − expenses per month, one row
-//                per currency (never adds £ to €, or income to expenses)
+//                per currency (never adds £ to €, or income to expenses).
+//                With one group showing, its Closing Balance is the last row,
+//                in bold; with several, each sits at the end of its own group
 //
 // Display rules:
 //   - Months that are over show actual (cleared/reconciled) amounts, marked
@@ -618,6 +620,45 @@ function AnnualView() {
             total: Math.round(months.reduce((s, n) => s + n, 0) * 100) / 100,
         }))
 
+    // Closing Balance row: the running balance, so the bold, final figure.
+    // Several groups: one at the end of each group's section. One group: the
+    // table's last row, below the net (see the footer).
+    const renderClosingRow = (closing: number[]) => {
+        const colour = (bal: number) => (bal >= 0 ? 'text-teal-400' : 'text-danger')
+        return (
+            <tr className="bg-ocean-900 border-b border-ocean-600">
+                <td className="px-4 py-3 text-slate-100 text-sm font-bold sticky left-0 z-[5] bg-ocean-900">Closing Balance</td>
+                {closing.map((bal, i) => (
+                    <td key={i} className={`px-3 py-3 text-right text-sm font-bold ${colour(bal)}`}>
+                        {fmtCurrency(bal)}
+                    </td>
+                ))}
+                <td className={`px-4 py-3 text-right text-sm font-bold ${colour(closing[11])}`}>
+                    {fmtCurrency(closing[11])} → {year + 1}
+                </td>
+            </tr>
+        )
+    }
+
+    // --- Flat view: cash flow for one group, or the one filtered to ---
+    // flatGroup: whose opening balance it starts from, also the name on the
+    // subtotal rows. The filtered group, else the one group that has rows
+    // (e.g. a year only UK has planned yet).
+    const flatGroup = filterGroup || annualGroupSections[0]?.group || 'General'
+    // /plan?group= only filters budgets — schedules and
+    // transactions from every group still arrive — so a
+    // filtered view counts only its own group's rows.
+    // Unfiltered (a single group section), count everything.
+    const flatRowsGroup = filterGroup || null
+    const flatClosing = annualPlan
+        ? computeClosingBalances(annualPlan, flatGroup, flatRowsGroup, today, catMap)
+        : Array<number>(12).fill(0)
+    // Carrying last year's closing forward counts only this
+    // group's money: last year may have had other groups
+    // that this year (so far) hasn't, and their spending
+    // isn't this group's. No rows at all: count everything.
+    const flatCarryRowsGroup = filterGroup || annualGroupSections[0]?.group || null
+
     // --- CSV export ---
     // When group sections are active, the CSV mirrors the displayed grouping
     // (group header → entries → subtotals per group). Otherwise, flat order.
@@ -801,96 +842,48 @@ function AnnualView() {
                                                 {renderSplitRows(sectionGroup, entries)}
 
                                                 {/* Cash flow: Closing Balance row */}
-                                                {showCashFlow && (
-                                                    <tr className="bg-ocean-900/40 border-b border-ocean-600">
-                                                        <td className="px-4 py-2 text-slate-400 text-sm italic sticky left-0 z-[5] bg-ocean-900">Closing Balance</td>
-                                                        {closingBalances.map((bal, i) => (
-                                                            <td key={i} className={`px-3 py-2 text-right text-sm font-medium ${bal >= 0 ? 'text-teal-400' : 'text-danger'}`}>
-                                                                {fmtCurrency(bal)}
-                                                            </td>
-                                                        ))}
-                                                        <td className={`px-4 py-2 text-right text-sm font-medium ${closingBalances[11] >= 0 ? 'text-teal-400' : 'text-danger'}`}>
-                                                            {fmtCurrency(closingBalances[11])} → {year + 1}
-                                                        </td>
-                                                    </tr>
-                                                )}
+                                                {showCashFlow && renderClosingRow(closingBalances)}
                                             </React.Fragment>
                                         )
                                     })
                                 ) : (
-                                    (() => {
-                                        // Compute cash flow for the flat view (single group or filtered).
-                                        // The group whose opening balance it starts from, also the
-                                        // name on the subtotal rows: the filtered group, else the one
-                                        // group that has rows (e.g. a year only UK has planned yet)
-                                        const flatGroup = filterGroup || annualGroupSections[0]?.group || 'General'
-                                        // /plan?group= only filters budgets — schedules and
-                                        // transactions from every group still arrive — so a
-                                        // filtered view counts only its own group's rows.
-                                        // Unfiltered (a single group section), count everything.
-                                        const flatRowsGroup = filterGroup || null
-                                        const flatClosing = annualPlan
-                                            ? computeClosingBalances(annualPlan, flatGroup, flatRowsGroup, today, catMap)
-                                            : Array<number>(12).fill(0)
-                                        // Carrying last year's closing forward counts only this
-                                        // group's money: last year may have had other groups
-                                        // that this year (so far) hasn't, and their spending
-                                        // isn't this group's. No rows at all: count everything.
-                                        const flatCarryRowsGroup = filterGroup || annualGroupSections[0]?.group || null
+                                    <>
+                                        {/* Cash flow: Opening Balance — clickable */}
+                                        {showCashFlow && (
+                                            <tr className="bg-ocean-900/40 border-b border-ocean-700/30">
+                                                <td className="px-4 py-2 text-slate-400 text-sm italic sticky left-0 z-[5] bg-ocean-900">Opening Balance</td>
+                                                <td colSpan={12} className="px-3 py-2 text-right max-sm:text-left text-sm">
+                                                    {renderOBCell(flatGroup, flatCarryRowsGroup)}
+                                                </td>
+                                                <td className="px-4 py-2"></td>
+                                            </tr>
+                                        )}
 
-                                        return (
-                                            <>
-                                                {/* Cash flow: Opening Balance — clickable */}
-                                                {showCashFlow && (
-                                                    <tr className="bg-ocean-900/40 border-b border-ocean-700/30">
-                                                        <td className="px-4 py-2 text-slate-400 text-sm italic sticky left-0 z-[5] bg-ocean-900">Opening Balance</td>
-                                                        <td colSpan={12} className="px-3 py-2 text-right max-sm:text-left text-sm">
-                                                            {renderOBCell(flatGroup, flatCarryRowsGroup)}
-                                                        </td>
-                                                        <td className="px-4 py-2"></td>
-                                                    </tr>
-                                                )}
-
-                                                {renderSplitRows(
-                                                    flatGroup,
-                                                    parentCats.map((parent) => ({ parent, children: childrenOf(parent[0]) })),
-                                                )}
-
-                                                {/* Cash flow: Closing Balance */}
-                                                {showCashFlow && (
-                                                    <tr className="bg-ocean-900/40 border-b border-ocean-600">
-                                                        <td className="px-4 py-2 text-slate-400 text-sm italic sticky left-0 z-[5] bg-ocean-900">Closing Balance</td>
-                                                        {flatClosing.map((bal, i) => (
-                                                            <td key={i} className={`px-3 py-2 text-right text-sm font-medium ${bal >= 0 ? 'text-teal-400' : 'text-danger'}`}>
-                                                                {fmtCurrency(bal)}
-                                                            </td>
-                                                        ))}
-                                                        <td className={`px-4 py-2 text-right text-sm font-medium ${flatClosing[11] >= 0 ? 'text-teal-400' : 'text-danger'}`}>
-                                                            {fmtCurrency(flatClosing[11])} → {year + 1}
-                                                        </td>
-                                                    </tr>
-                                                )}
-                                            </>
-                                        )
-                                    })()
+                                        {renderSplitRows(
+                                            flatGroup,
+                                            parentCats.map((parent) => ({ parent, children: childrenOf(parent[0]) })),
+                                        )}
+                                    </>
                                 )}
                             </tbody>
 
-                            {/* Footer: net (income − expenses) per currency */}
+                            {/* Footer: net (income − expenses) per currency, then the
+                                closing balance when there's only one group to show */}
                             <tfoot>
                                 {netRows.map(({ label, months, total }, rowIdx) => (
                                     <tr key={label} className={`${rowIdx === 0 ? 'border-t-2 border-ocean-600' : 'border-t border-ocean-700'} bg-ocean-950`}>
-                                        <td className="px-4 py-3 text-slate-100 font-bold sticky left-0 z-[5] bg-ocean-950">{label}</td>
+                                        <td className="px-4 py-3 text-slate-300 sticky left-0 z-[5] bg-ocean-950">{label}</td>
                                         {months.map((n, i) => (
-                                            <td key={i} className={`px-3 py-3 text-right font-bold ${n < 0 ? 'text-danger' : 'text-sky-400'}`}>
+                                            <td key={i} className={`px-3 py-3 text-right ${n < 0 ? 'text-danger' : 'text-sky-400'}`}>
                                                 {fmt(n.toFixed(2))}
                                             </td>
                                         ))}
-                                        <td className={`px-4 py-3 text-right font-bold ${total < 0 ? 'text-danger' : 'text-teal-400'}`}>
+                                        <td className={`px-4 py-3 text-right ${total < 0 ? 'text-danger' : 'text-teal-400'}`}>
                                             {fmt(total.toFixed(2))}
                                         </td>
                                     </tr>
                                 ))}
+                                {showCashFlow && !showAnnualGroupSections && renderClosingRow(flatClosing)}
                             </tfoot>
                         </table>
                     </div>
