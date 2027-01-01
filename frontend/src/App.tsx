@@ -10,6 +10,8 @@ import TransactionsPage from './pages/TransactionsPage.tsx'
 import SchedulesPage from './pages/SchedulesPage.tsx'
 import ChangePasswordPage from './pages/ChangePasswordPage.tsx'
 import AnnualView from './pages/AnnualView.tsx'
+import SnapshotsPage from './pages/SnapshotsPage.tsx'
+import SnapshotPage from './pages/SnapshotPage.tsx'
 import BudgetsPage from './pages/BudgetsPage.tsx'
 import PromotionsPage from './pages/PromotionsPage.tsx'
 import DebtPage from './pages/DebtPage.tsx'
@@ -50,6 +52,8 @@ function App() {
       <Route path="/schedules"       element={<ProtectedRoute><SchedulesPage /></ProtectedRoute>} />
       <Route path="/change-password" element={<ProtectedRoute><ChangePasswordPage /></ProtectedRoute>} />
       <Route path="/annual"          element={<ProtectedRoute><AnnualView /></ProtectedRoute>} />
+      <Route path="/snapshots"       element={<ProtectedRoute><SnapshotsPage /></ProtectedRoute>} />
+      <Route path="/snapshots/:id"   element={<ProtectedRoute><SnapshotPage /></ProtectedRoute>} />
       <Route path="/budgets"         element={<ProtectedRoute><BudgetsPage /></ProtectedRoute>} />
       <Route path="/debt"           element={<ProtectedRoute><DebtPage /></ProtectedRoute>} />
       <Route path="/promotions"     element={<ProtectedRoute><PromotionsPage /></ProtectedRoute>} />
