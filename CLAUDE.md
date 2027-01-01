@@ -42,9 +42,9 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 
 ---
 
-## All Phases Complete — 1189 Tests
+## All Phases Complete — 1244 Tests
 
-**496 backend (+13 skipped locally, mostly Postgres-only) · 693 frontend · 1189 total**
+**512 backend (+13 skipped locally, mostly Postgres-only) · 732 frontend · 1244 total**
 
 - ✅ Phase 0-7: Walking skeleton through Reallocation
 - ✅ Phase 8: Styling, mobile, demo account, annual view, drill-downs
@@ -58,12 +58,13 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
 - ✅ Password reset (forgot-password email via Resend, single-use hashed tokens)
 - ✅ Suggested categories from schedules + payee history (bank sync auto-fills, CSV review pre-fills, apply to similar)
 - ✅ Debt view (credit cards + loans, APR, linked promotions, inline notes)
+- ✅ Snapshots (dated, read-only copy of a year's plan + account balances, compared with today)
 - 🚧 Bank feeds, step 1 of 3 (Open Banking: connect, link, manual + daily sync) — Enable
                Banking (EEA) and BankSync (UK, via Salt Edge)
 
 ---
 
-## Models (15 tables)
+## Models (16 tables)
 
 - `users` — email(lower) · bcrypt · JWT · token_version (JWT `ver` claim; bump = revoke all sessions)
 - `accounts` — type · currency · opening_balance · calculated dynamically · interest_rate (APR %, nullable)
@@ -83,14 +84,15 @@ Former MSc Family Nurse Practitioner. Completed Makers Academy bootcamp.
   (BankSync: its bank id) · valid_until (NULL = provider doesn't say)
 - `bank_account_links` — bank account in a consent → optional Tidal account · iban_last4 only · last_synced_at
   (last success) · last_sync_attempt_at · last_sync_error (shown on the page, NULL after a success)
+- `snapshots` — label (nullable) · year (the plan copied) · taken_at · data (JSON, versioned) · immutable, hard-deleted
 
 ---
 
-## Routers (13)
+## Routers (14)
 
 `/auth` · `/accounts` · `/categories` · `/transactions` · `/schedules`
 `/reallocations` · `/plan` · `/budgets` · `/promotions` · `/opening_balances`
-`/csv-mappings` · `/bank-feeds` · `/debts`
+`/csv-mappings` · `/bank-feeds` · `/debts` · `/snapshots`
 
 Notable `/auth` sub-routes: `POST /forgot-password` (always 202) · `POST /reset-password`
 Notable `/budgets` sub-route: `POST /copy-year`
@@ -256,6 +258,19 @@ Notable `/transactions` sub-routes: `POST /transfer` · `POST /import` · `POST 
   blur via `PUT /accounts/{id}`, nothing sent when unchanged. The Account form shows APR
   only for credit card / loan / mortgage and omits `interest_rate` otherwise (never clears it)
 - `fmtMoney(amount, currency)` / `currencySymbol()` in `lib/formatting.ts`
+
+**Snapshots (`/snapshots`, `/snapshots/:id`, button on the Annual view):**
+- Why: everything else is calculated live, so editing a budget or schedule rewrites past months too.
+  A snapshot records the plan for one year, its opening balances, and every account balance as of now
+- Stored as JSON with names and groups, not foreign keys, so renames and deletes can't change it. Shape =
+  `SnapshotData` (`schemas/snapshot.py`): new fields need a default, as old rows are never rewritten;
+  bump `SNAPSHOT_VERSION` if a field's meaning changes. No PUT/PATCH on purpose
+- `services/snapshots.py` builds it from `get_monthly_plan()` + the Accounts page's balance calculation
+- Comparison is frontend only (`lib/snapshotComparison.ts`), on top of `lib/cashFlow.ts`, so it agrees with
+  the Annual view. Categories match by id (current name shown). Never mixes currencies: a category moved to a
+  group in another currency shows as two rows. A category with no live group (its budget was deleted) keeps
+  its snapshot group, not General. "Finished months" = `showsActuals()`
+- Not yet: automatic monthly snapshots (the daily sync job is the pattern to copy)
 
 **Cash Flow (Annual View):**
 - Opening balance per group per year (editable inline)
@@ -440,6 +455,7 @@ planned = schedule amounts + budget amounts per category per month:
 - `lib/cashFlow.ts` — `aggregateByCategory()`, `computeClosingBalances()` (Annual view cash flow)
 - `lib/planTypes.ts` — `AnnualPlan` / `MonthlyPlan` / `PlanRow` response types
 - `lib/categorySource.ts` — `CategorySource`, `describeCategorySource()` (suggested marker tooltip)
+- `lib/snapshotComparison.ts` — snapshot types, `comparePlans()`, `compareBalances()`, `balanceTotals()`
 - `lib/csvExport.ts` — `escapeCsvCell()`, `buildCsvContent()`, `downloadCsv()`
 - `lib/annualPlanCache.ts` — session cache, invalidated on mutations/logout
 - `lib/axiosConfig.ts` — 401 handler + JWT auto-refresh (past half the token's life). Both ignore
@@ -532,4 +548,4 @@ cd backend && ./scripts/refresh_demo.sh
 
 ---
 
-*Last updated: December 2026 — 1189 tests · Live at tidal-vert.vercel.app*
+*Last updated: January 2027 — 1244 tests · Live at tidal-vert.vercel.app*

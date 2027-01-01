@@ -754,6 +754,12 @@ function AnnualView() {
                             <option value="España">España</option>
                         </select>
                     </div>
+                    <Link
+                        to={`/snapshots?year=${year}`}
+                        className="btn-ghost border border-ocean-600 rounded-lg px-3 py-2 max-sm:py-3 max-sm:grow whitespace-nowrap text-center"
+                    >
+                        Snapshots
+                    </Link>
                     <button
                         onClick={() => window.print()}
                         className="btn-ghost border border-ocean-600 rounded-lg px-3 py-2 max-sm:py-3 max-sm:grow whitespace-nowrap"

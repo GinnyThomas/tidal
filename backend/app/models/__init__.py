@@ -26,10 +26,11 @@ from app.models.reallocation import Reallocation
 from app.models.csv_mapping import CsvMapping
 from app.models.password_reset_token import PasswordResetToken
 from app.models.bank_connection import BankAccountLink, BankConnection
+from app.models.snapshot import Snapshot
 
 __all__ = [
     "User", "Account", "Budget", "BudgetOverride", "Category",
     "GroupOpeningBalance", "Promotion", "Schedule", "Transaction",
     "TransactionSplit", "Reallocation", "CsvMapping", "PasswordResetToken",
-    "BankConnection", "BankAccountLink",
+    "BankConnection", "BankAccountLink", "Snapshot",
 ]
