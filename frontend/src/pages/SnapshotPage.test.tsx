@@ -82,7 +82,7 @@ describe('SnapshotPage', () => {
             .toEqual(['Main', '£1,000.00', '£900.00', '-£100.00'])
         expect(cells(screen.getByRole('table', { name: 'You owe (GBP)' }), /^Amex/))
             .toEqual(['Amex', '£400.00', '£100.00', '-£300.00'])
-        expect(screen.getByText('£600.00 → £800.00')).toBeInTheDocument()
+        expect(screen.getByText(/^Net: what you have/).parentElement).toHaveTextContent('£600.00 → £800.00')
         expect(screen.getByText('+£200.00')).toBeInTheDocument()
     })
 

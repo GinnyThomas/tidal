@@ -107,7 +107,8 @@ function Balances({ snapshot, accounts }: { snapshot: Snapshot; accounts: LiveAc
                         <p className="px-3 mb-4">
                             <span className="text-sm text-slate-400 block">Net: what you have minus what you owe</span>
                             <span className="text-xl font-bold text-slate-100">
-                                {fmtMoney(net.then, currency)} → {fmtMoney(net.now, currency)}
+                                <span className="whitespace-nowrap">{fmtMoney(net.then, currency)} →</span>{' '}
+                                <span className="whitespace-nowrap">{fmtMoney(net.now, currency)}</span>
                             </span>
                             <span className={`ml-2 whitespace-nowrap ${net.now < net.then ? 'text-coral-400' : 'text-teal-400'}`}>
                                 {net.now === net.then ? 'no change' : fmtChange(net.then, net.now, currency)}
